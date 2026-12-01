@@ -190,7 +190,7 @@ function TitleMenu({
       onMouseEnter={() => setIndex(n)}
       onFocus={() => setIndex(n)}
       onClick={() => activate(n)}
-      className={`w-full appearance-none border-0 bg-transparent px-3 py-1.5 text-center font-serif text-[21px] uppercase tracking-[0.13em] text-[#d5c8bb] transition hover:scale-[1.035] hover:text-[#fff1df] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ff7b32] sm:text-[27px] ${index === n ? "text-[#fff1df] [text-shadow:0_0_5px_#fff,0_0_13px_#ff5a1d,0_2px_4px_#000]" : "[text-shadow:0_2px_3px_#000,0_0_8px_#000]"}`}
+      className={`w-full appearance-none border-0 bg-transparent px-3 py-1.5 text-center font-serif text-[18px] uppercase tracking-[0.12em] text-[#d5c8bb] transition hover:scale-[1.035] hover:text-[#fff1df] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ff7b32] sm:text-[22px] ${index === n ? "text-[#fff1df] [text-shadow:0_0_5px_#fff,0_0_13px_#ff5a1d,0_2px_4px_#000]" : "[text-shadow:0_2px_3px_#000,0_0_8px_#000]"}`}
     >
       {index === n ? "› " : ""}
       {label}
@@ -209,22 +209,21 @@ function TitleMenu({
   );
 
   return (
-    <section
-      className="absolute inset-0 z-50 overflow-hidden bg-[#090606] text-[#d8c8b7]"
-      style={{
-        backgroundImage: `linear-gradient(180deg,rgba(0,0,0,.03),rgba(0,0,0,.08) 36%,rgba(0,0,0,.48)),url("${gameAsset("/images/background-secret-tales.webp")}")`,
-        backgroundPosition: "center center",
-        backgroundSize: "cover",
-        backgroundRepeat: "no-repeat",
-      }}
-    >
-      <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_90px_#000] [background:radial-gradient(ellipse_at_center,transparent_35%,rgba(0,0,0,.48))]" />
+    <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]">
+      <img
+        src={gameAsset("/images/background-secret-tales.webp")}
+        alt=""
+        aria-hidden="true"
+        className="ps1-menu-background"
+      />
+      <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
+      <div className="ps1-menu-scanlines pointer-events-none absolute inset-0" />
       {panel === "main" ? (
         <>
-          <nav className="absolute left-1/2 top-[29%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
+          <nav className="absolute left-1/2 top-[31%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
             {menu.map(menuButton)}
           </nav>
-          <p className="absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[11px] tracking-[0.12em] text-[#dac5b2]/65">
+          <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/65">
             {error ?? (padOn ? "D-PAD / STICK TO SELECT · A TO CONFIRM" : "▲ / ▼ SELECT · ENTER CONFIRM")}
           </p>
         </>
@@ -460,7 +459,7 @@ function BootScreen({
         <div className="grid h-full place-items-center">
           <div className="text-center">
             <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
-            <p className="mt-3 font-display text-5xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-7xl">
+            <p className="mt-3 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-6xl">
               TALES
             </p>
           </div>
@@ -922,9 +921,9 @@ export function LastStop() {
       <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen"} />
 
       {snap.inv && snap.phase !== "title" ? (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
+        <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
           <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.webp")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain" />
+            <img src={gameAsset("/images/inventory-panel.webp")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
             <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
               {snap.slots.map((item, index) => (
                 <button
@@ -1240,7 +1239,7 @@ function Life({ life }: { life: number }) {
   return (
     <div className="mt-1.5 w-40 max-w-[42vw]">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.webp")} alt="Health" className="block h-auto w-full" />
+        <img src={gameAsset("/images/health-bar.webp")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
         <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
           <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
         </div>
