@@ -18,6 +18,7 @@ import { buildStation, SHELTERS, stepSmoke, type Block } from "@/game/ps1/world"
 import { areaOf, type Anchors, type AreaId, type MapPack } from "@/game/ps1/mapload";
 import { BLEND_CAMS, BLEND_LIGHTS } from "@/game/ps1/blendcams";
 import { FINDS, MEDKIT_SPOTS, SPOTS, type Spot } from "@/game/ps1/spots";
+import { CombatSystem, EnemyBrain, EnemyPerception, EnvironmentController, type EnvironmentProfileId } from "@/game/engine2";
 
 export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "death" | "fired" | "dawn";
 
@@ -372,6 +373,15 @@ export class NightEngine {
   private sodium: THREE.PointLight;
   private torch: THREE.SpotLight;
   private fog: THREE.Fog;
+  private environment!: EnvironmentController;
+  private ambientLight!: THREE.AmbientLight;
+  private worldLight!: THREE.DirectionalLight;
+  private enemyPerception = new EnemyPerception();
+  private enemyBrain = new EnemyBrain();
+  private enemyObserver = new THREE.Vector3();
+  private enemyTarget = new THREE.Vector3();
+  private enemyOccluders: THREE.Object3D[] = [];
+  private combat = new CombatSystem();
   private rain: THREE.Points;
   private rainPos: Float32Array;
   private gfx: GfxLevel = "mid";
@@ -538,26 +548,37 @@ export class NightEngine {
     this.camera = new THREE.PerspectiveCamera(68, 4 / 3, 0.12, 22);
     this.fog = new THREE.Fog(this.testMode ? 0x514d55 : 0xc8d2dc, this.testMode ? 24 : 3.5, this.testMode ? 86 : 18);
     this.scene.fog = this.fog;
-    this.scene.add(new THREE.AmbientLight(this.testMode ? 0x716d79 : 0x4a4048, this.testMode ? 0.82 : 0.22));
-    const sun = new THREE.DirectionalLight(0xc45a38, 0.42);
-    sun.position.set(26, 2.2, -10);
+    this.ambientLight = new THREE.AmbientLight(
+      this.testMode ? 0x716d79 : 0x4a4048,
+      this.testMode ? 0.82 : 0.22,
+    );
+    this.scene.add(this.ambientLight);
+    this.worldLight = new THREE.DirectionalLight(0xc45a38, 0.42);
+    this.worldLight.position.set(26, 2.2, -10);
     if (this.testMode) {
-      sun.color.setHex(0xd5c7b0);
-      sun.intensity = 0.78;
+      this.worldLight.color.setHex(0xd5c7b0);
+      this.worldLight.intensity = 0.78;
     }
-    this.scene.add(sun);
+    this.scene.add(this.worldLight);
     this.fluor = new THREE.PointLight(0xe7eef2, 7, 16, 1.6);
     this.fluor.position.set(0, 2.9, -0.6);
     this.scene.add(this.fluor);
     this.sodium = new THREE.PointLight(0xe2a23a, 11, 20, 1.4);
     this.sodium.position.set(0, 3.1, 8.4);
     this.scene.add(this.sodium);
+    this.environment = new EnvironmentController(
+      this.fog,
+      this.ambientLight,
+      this.worldLight,
+      this.testMode ? "katzenelnbogen" : "station",
+    );
 
     if (pack) {
       this.blocks = pack.blocks;
       this.streets = pack.streets;
       this.walkables = pack.walkables;
       this.roadSurfaces = pack.roadSurfaces ?? [];
+      this.enemyOccluders = pack.occluders ?? [];
       this.areas = pack.areas;
       this.indexProps();
       this.scene.add(pack.group);
@@ -1237,6 +1258,9 @@ export class NightEngine {
     if (walk) walk.timeScale = 1;
     if (hit) hit.timeScale = 1;
     if (random) random.timeScale = 1;
+    this.enemyPerception.reset();
+    this.enemyBrain.reset();
+    this.combat.reset();
     this.reaper = {
       root,
       mixer,
@@ -1464,6 +1488,9 @@ export class NightEngine {
     let spot = this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
     if (!spot) spot = this.flankSpot(-pfx * 4.2, -pfz * 4.2, false);
     if (!spot) return false;
+    this.enemyPerception.reset();
+    this.enemyBrain.reset();
+    this.combat.reset();
     foe.x = spot.x;
     foe.z = spot.z;
     foe.yaw = Math.atan2(this.player.x - spot.x, this.player.z - spot.z);
@@ -1483,6 +1510,9 @@ export class NightEngine {
     const foe = this.reaper;
     if (!foe) return;
     foe.root.visible = false;
+    this.enemyPerception.reset();
+    this.enemyBrain.reset();
+    this.combat.reset();
     foe.mode = "away";
     foe.scare = wait;
     foe.search = 0;
@@ -1538,16 +1568,47 @@ export class NightEngine {
     const dx = this.player.x - foe.x;
     const dz = this.player.z - foe.z;
     const dist = Math.hypot(dx, dz) || 0.001;
-    foe.lastX = this.player.x;
-    foe.lastZ = this.player.z;
     foe.scare = Math.max(0, foe.scare - dt);
-    const seenNow = dist < 10 && this.seesFoe(foe.x, foe.z, dist);
-    // Sound only when looking at monster OR very close (stalker feel, not constant)
+    const playerLookingAtEnemy = dist < 10 && this.seesFoe(foe.x, foe.z, dist);
+    const targetGait =
+      this.gait === "run" ? "run" :
+      this.gait === "sneak" ? "sneak" :
+      this.gait === "idle" ? "idle" : "walk";
+    const perception = this.enemyPerception.update(dt, {
+      observer: this.enemyObserver.set(foe.x, foe.root.position.y, foe.z),
+      observerYaw: foe.yaw,
+      observerEyeHeight: 1.42,
+      target: this.enemyTarget.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z),
+      targetEyeHeight: 1.18,
+      targetYaw: this.bodyYaw,
+      targetGait,
+      targetSpeed: this.speed,
+      flashlightIntensity: this.torch.intensity,
+      sightRange: this.environment.getVisionRange(this.reach),
+      occluders: this.enemyOccluders,
+    });
+    const brain = this.enemyBrain.update(
+      dt,
+      perception,
+      { x: foe.x, z: foe.z },
+      { x: this.player.x, z: this.player.z },
+    );
+    if (perception.detected && perception.lastKnown) {
+      foe.lastX = perception.lastKnown.x;
+      foe.lastZ = perception.lastKnown.z;
+      foe.lost = 0;
+    } else {
+      foe.lost += dt;
+    }
+    foe.mode = brain.state === "hunt" ? "hunt" : foe.mode === "stun" ? "stun" : "stalk";
+
+    // Breathing/music still respond to what the player can see; enemy detection
+    // is calculated independently using its own forward cone and world geometry.
     const close = dist < 2.2;
-    const looking = seenNow;
+    const looking = playerLookingAtEnemy;
     const breath = (looking || close) ? (dist <= 1.8 ? 1 : dist < 4 ? (4 - dist) / 2.2 : 0.15) : 0;
     setMonsterBreath(breath);
-    if (seenNow && foe.search === 0 && dist < 8) {
+    if (playerLookingAtEnemy && foe.search === 0 && dist < 8) {
       foe.search = 1;
       playClip("impact", 0.82);
       this.shake = 0.48;
@@ -1566,21 +1627,22 @@ export class NightEngine {
 
     if (this.qte > 0) {
       setMonsterBreath(0);
-      setBossMusic(dist <= 6 && this.seesFoe(foe.x, foe.z, dist));
+      setBossMusic(dist <= 6 && playerLookingAtEnemy);
       this.playReaper("idle");
       foe.root.position.set(foe.x, foe.root.position.y, foe.z);
       foe.yaw = Math.atan2(dx, dz);
       foe.root.rotation.y = foe.yaw;
       foe.mixer?.update(dt);
-      this.life = Math.max(0, this.life - dt * 7);
-      this.shake = 0.16;
-      if (!foe.hitWait || this.now - foe.hitWait > 0.42) {
+      if (this.combat.canResolveContact(this.now)) {
+        this.life = Math.max(0, this.life - 7 * 0.42);
         foe.hitWait = this.now;
         playClip("blood2", 0.55);
       }
+      this.shake = 0.16;
       if (this.qteBar >= 1) {
         this.qte = 0;
         this.qteBar = 0;
+        this.combat.reset();
         const away = this.collide(this.player.x - (dx / dist) * 1.8, this.player.z - (dz / dist) * 1.8);
         this.setPlayerPosition(away.x, away.z);
         foe.mode = "stun";
@@ -1591,6 +1653,7 @@ export class NightEngine {
       } else if (this.life <= 0) {
         this.phase = "death";
         this.qte = 0;
+        this.combat.reset();
         setBossMusic(false);
         setMonsterBreath(0);
         playClip("slam", 0.8);
@@ -1609,24 +1672,21 @@ export class NightEngine {
       return;
     }
 
-    const seen = seenNow;
-    let speed = 0;
-    if (!seen) {
-      foe.lost += dt;
-      if (dist > 16) {
-        this.hideReaper(18 + Math.random() * 14);
-        return;
-      }
-      if (foe.lost > 6 && dist > 5.5 && this.dropReaper(false)) return;
-      speed = dist > 2.1 ? (foe.lost > 4 && dist < 6 ? 2.55 : 1.7) : foe.lost > 3.5 ? 2.3 : 0;
-    } else {
-      foe.lost = 0;
-      speed = dist < 8 ? 2.35 : 1.45;
+    const target = brain.goal;
+    const speed = brain.speed;
+    if (brain.state === "stalk" && perception.memoryAge > 7.5 && dist > 14) {
+      this.hideReaper(18 + Math.random() * 14);
+      return;
     }
-    setBossMusic(seen && dist < 12);
+    if (brain.state === "hunt") {
+      foe.mode = "hunt";
+    } else if (foe.mode !== "stun") {
+      foe.mode = "stalk";
+    }
+    setBossMusic((playerLookingAtEnemy || perception.visible) && dist < 12);
 
-    const tx = this.player.x;
-    const tz = this.player.z;
+    const tx = target?.x ?? foe.x;
+    const tz = target?.z ?? foe.z;
     const toX = tx - foe.x;
     const toZ = tz - foe.z;
     const to = Math.hypot(toX, toZ) || 0.001;
@@ -1652,7 +1712,7 @@ export class NightEngine {
           foe.side = -foe.side || 1;
           foe.yaw += foe.side * 0.85;
         }
-        if (foe.stuck > 0.7 && !seen) foe.scare = 0;
+        if (foe.stuck > 0.7 && !perception.visible) foe.scare = 0;
       } else foe.stuck = 0;
       foe.x = pushed.x;
       foe.z = pushed.z;
@@ -1664,9 +1724,13 @@ export class NightEngine {
     foe.root.rotation.y = foe.yaw;
     foe.mixer?.update(dt);
 
-    if (!sneaking && dist < 1.2 && foe.mode === "hunt" && (this.phase === "intro" || this.phase === "play")) {
+    if (!sneaking && brain.canAttack && foe.mode === "hunt" && (this.phase === "intro" || this.phase === "play")) {
       this.qte = 1;
       this.qteBar = 0;
+      this.combat.begin(
+        { id: "reaper-grab", startup: 0, active: 90, recovery: 0, cooldown: 0.42 },
+        this.now,
+      );
       this.shake = 0.22;
       playClip("blood", 0.8);
       this.emit();
@@ -2963,7 +3027,9 @@ export class NightEngine {
     this.stepReaper(dt);
     this.updateReflection();
     this.ambience();
+    let environmentProfile: EnvironmentProfileId;
     if (this.phase === "death") {
+      environmentProfile = "death";
       setBossMusic(false);
       if (this.customer) {
         const pos = this.customer.root.position;
@@ -2971,16 +3037,18 @@ export class NightEngine {
         pos.z += (this.player.z - pos.z) * Math.min(1, dt * 1.4);
         this.customer.root.lookAt(this.player.x, 0, this.player.z);
       }
-      this.fog.color.setHex(0x140608);
       this.fluor.intensity = 0.4 + Math.random() * 0.3;
     } else if (this.phase === "dawn") {
-      this.fog.color.setHex(0x1a1c22);
-      this.fog.far = this.reach - 4;
+      environmentProfile = "dawn";
       this.fluor.intensity = 2.2;
     } else {
-      this.fog.color.setHex(0xc8d2dc);
-      this.fog.near = 3.5;
-      this.fog.far = Math.max(12, this.reach - 4);
+      environmentProfile = this.testMode
+        ? "katzenelnbogen"
+        : this.area === "city"
+          ? "dense-street"
+          : this.area === "camp"
+            ? "open-camp"
+            : "station";
       const flicker = this.reduce ? 1 : 0.82 + Math.abs(Math.sin(this.now * 13.7)) * 0.18;
       this.fluor.intensity = 4.2 * flicker;
       let torch = 8;
@@ -2991,6 +3059,11 @@ export class NightEngine {
       }
       this.torch.intensity = torch;
     }
+    this.environment.setProfile(environmentProfile, 2.4);
+    this.environment.update(dt, {
+      visibilityLimit: this.reach,
+      flashlightIntensity: this.torch.intensity,
+    });
     const pos = this.rainPos;
     const live = this.rainLive;
     this.rain.visible = live > 0;
