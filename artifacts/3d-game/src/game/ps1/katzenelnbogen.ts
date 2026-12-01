@@ -71,10 +71,51 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   const spawnRotation = new THREE.Quaternion();
   let foundSpawn = false;
 
+  // The GLB contains a Blender-only Kiko mannequin used as the exact size/height reference.
+  // Read its authored geometry bounds before hiding it; "SPawn Marius" remains the
+  // authoritative start-position and facing-direction marker.
+  let characterHeight = 2.2;
+  let characterOffsetY = 0;
+  let kikoGuide: THREE.Mesh | null = null;
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    const label = mesh.name.toLowerCase();
+    if (!mesh.isMesh || !label.includes("kiko") || !(label.includes("löschen") || label.includes("hilfe"))) return;
+    kikoGuide = mesh;
+  });
+  if (kikoGuide?.geometry) {
+    const guideGeometry = kikoGuide.geometry;
+    if (!guideGeometry.boundingBox) guideGeometry.computeBoundingBox();
+    const guideBounds = guideGeometry.boundingBox;
+    if (guideBounds) {
+      const guideSize = guideBounds.getSize(new THREE.Vector3());
+      const guideHeight = guideSize.y;
+      if (Number.isFinite(guideHeight) && guideHeight >= 1.8 && guideHeight <= 3.0) {
+        characterHeight = guideHeight;
+      }
+      const floor = root.getObjectByName("Boden (Boden Kollision Betrettbar)") as THREE.Mesh | null;
+      if (floor) {
+        floor.updateWorldMatrix(true, false);
+        const floorBounds = new THREE.Box3().setFromObject(floor);
+        const offset = guideBounds.min.y - floorBounds.max.y;
+        if (Number.isFinite(offset) && offset > 0 && offset <= 0.5) {
+          characterOffsetY = offset;
+        }
+      }
+    }
+    // This is a placement guide, not a second visible character in the game.
+    kikoGuide.visible = false;
+  }
+
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     const name = mesh.name.toLowerCase();
     if (!mesh.isMesh) return;
+    const helperLabel = mesh.name.toLowerCase();
+    if (helperLabel.includes("kiko") && (helperLabel.includes("löschen") || helperLabel.includes("hilfe"))) {
+      mesh.visible = false;
+      return;
+    }
 
     const box = worldBox.setFromObject(mesh);
     if (box.isEmpty()) return;
@@ -207,6 +248,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     areas,
     anchors,
     spawn: { x: spawn.x, y: spawn.y, z: spawn.z, yaw },
+    characterHeight,
+    characterOffsetY,
     bounds: {
       minX: center.x - size.x / 2 - margin,
       maxX: center.x + size.x / 2 + margin,
