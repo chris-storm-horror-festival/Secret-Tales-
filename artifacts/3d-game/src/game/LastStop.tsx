@@ -627,6 +627,7 @@ export function LastStop() {
 
     let dead = false;
     let completed = false;
+    const loadAbort = new AbortController();
     let engine: NightEngine | null = null;
     let unsubscribe = () => {};
     let draco: import("three/addons/loaders/DRACOLoader.js").DRACOLoader | null = null;
@@ -655,24 +656,64 @@ export function LastStop() {
       return response.arrayBuffer();
     };
 
-    const loadModel = (
+    const loadModel = async (
       loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
       path: string,
       start: number,
       span: number,
-    ) =>
-      new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
-        loader.load(
-          gameAsset(path),
-          resolve,
-          (event) => {
-            if (!dead && event.total > 0) {
-              setProgress(start + Math.min(span, Math.round((span * event.loaded) / event.total)));
-            }
-          },
-          reject,
-        );
+    ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
+      const response = await fetch(gameAsset(path), {
+        cache: "force-cache",
+        signal: loadAbort.signal,
       });
+      if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
+
+      const contentLength = Number(response.headers.get("content-length") ?? 0);
+      const contentEncoding = response.headers.get("content-encoding");
+      const canStreamIntoBuffer =
+        Boolean(response.body) &&
+        Number.isSafeInteger(contentLength) &&
+        contentLength > 0 &&
+        (!contentEncoding || contentEncoding === "identity");
+
+      let data: ArrayBuffer;
+      if (canStreamIntoBuffer && response.body) {
+        // Allocate exactly one GLB buffer and stream the response directly into it.
+        // This avoids keeping an array of chunks plus a second full-size copy.
+        const bytes = new Uint8Array(contentLength);
+        const reader = response.body.getReader();
+        let received = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (received + value.byteLength > contentLength) {
+              throw new Error(`Die Modelldatei ist größer als angekündigt: ${path}`);
+            }
+            bytes.set(value, received);
+            received += value.byteLength;
+            if (!dead) {
+              setProgress(start + Math.min(span, Math.round((span * received) / contentLength)));
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (received !== contentLength) {
+          throw new Error(`Die Modelldatei wurde unvollständig geladen (${received}/${contentLength} Byte): ${path}`);
+        }
+        data = bytes.buffer;
+      } else {
+        // Fallback for hosts that omit Content-Length or apply HTTP compression.
+        data = await response.arrayBuffer();
+        if (!dead) setProgress(start + span);
+      }
+
+      if (dead) throw new Error("Ladevorgang abgebrochen.");
+      return new Promise((resolve, reject) => {
+        loader.parse(data, gameAsset("/models/"), resolve, reject);
+      });
+    };
 
 
     void (async () => {
@@ -853,6 +894,7 @@ export function LastStop() {
 
     return () => {
       dead = true;
+      loadAbort.abort();
       unsubscribe();
       if (!completed) engine?.dispose();
       draco?.dispose();
