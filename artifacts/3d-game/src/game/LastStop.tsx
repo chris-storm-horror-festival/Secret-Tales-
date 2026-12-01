@@ -837,6 +837,8 @@ export function LastStop() {
   const spoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "MARIUS", text: snap.aside } : null);
 
   function startSelectedMap() {
+    // Unlock browser audio from the user's Start click before map loading begins.
+    unlockAudio();
     setMapPickerOpen(false);
     const engine = engineRef.current;
     if (engine && loadedMap === selectedMap) {
