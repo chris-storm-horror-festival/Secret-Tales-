@@ -16,12 +16,12 @@ function loadLevels() {
     // Reset legacy zero-volume values once for the Secret Tales menu release.
     // From then on, keep the player's own slider choices.
     const defaultsVersion = localStorage.getItem("secret-tales-audio-defaults");
-    if (defaultsVersion !== "3") {
+    if (defaultsVersion !== "4") {
       musicLevel = 0.8;
       sfxLevel = 0.8;
       localStorage.setItem("bergheim-music", "0.8");
       localStorage.setItem("bergheim-sfx", "0.8");
-      localStorage.setItem("secret-tales-audio-defaults", "3");
+      localStorage.setItem("secret-tales-audio-defaults", "4");
       return;
     }
     const storedMusic = localStorage.getItem("bergheim-music");
