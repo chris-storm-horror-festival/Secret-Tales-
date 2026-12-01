@@ -280,11 +280,11 @@ function TitleMenu({
   );
 
   const panelShell = (title: string, children: ReactNode) => (
-    <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <section className="w-full max-w-[480px] border border-[#a65939]/80 bg-[rgba(19,9,8,.97)] px-6 py-6 text-center shadow-[0_0_28px_#000,inset_0_0_28px_rgba(104,35,20,.25)]">
-        <h2 className="mb-4 font-serif text-2xl tracking-[0.16em] text-[#e4cdb9] [text-shadow:0_0_12px_rgba(255,91,32,.45)]">{title}</h2>
+    <div className="ps1-panel-overlay absolute inset-0 z-[70] flex items-center justify-center p-4">
+      <section className="ps1-panel-box w-full max-w-[460px] px-5 py-5 text-center sm:px-7">
+        <h2 className="mb-5 font-serif text-xl uppercase tracking-[0.18em] text-[#e4cdb9] [text-shadow:0_0_8px_rgba(255,91,32,.35)]">{title}</h2>
         {children}
-        <button type="button" onClick={closePanel} className="mt-5 border border-[#995036] bg-[#27110d] px-6 py-2 font-serif text-base tracking-widest text-[#e8d5c3] hover:bg-[#4a1b10]">Back</button>
+        <button type="button" onClick={closePanel} className="ps1-panel-button mt-5 px-7 py-2 font-serif text-sm uppercase tracking-[0.16em]">Zurück</button>
       </section>
     </div>
   );
@@ -309,17 +309,17 @@ function TitleMenu({
           </p>
         </>
       ) : null}
-      {panel === "options" ? panelShell("Options", (
-        <div className="text-left text-sm text-[#d5c5b5]">
-          <label className="mb-2 flex items-center justify-between gap-4">Music <strong>{Math.round(music * 100)}%</strong></label>
-          <input aria-label="Music volume" className="mb-4 w-full accent-[#d85b24]" type="range" min="0" max="100" step="1" value={Math.round(music * 100)} onChange={(event) => changeMusic(Number(event.currentTarget.value) / 100)} />
-          <label className="mb-2 flex items-center justify-between gap-4">Sound effects <strong>{Math.round(effects * 100)}%</strong></label>
-          <input aria-label="Sound effects volume" className="mb-4 w-full accent-[#d85b24]" type="range" min="0" max="100" step="1" value={Math.round(effects * 100)} onChange={(event) => changeEffects(Number(event.currentTarget.value) / 100)} />
-          <div className="my-3 flex items-center justify-between"><span>Graphics</span><button type="button" onClick={() => cycleGfx(1)} className="border border-[#70402d] px-3 py-1">{GFX_LABEL[gfx]}</button></div>
-          <div className="my-3 flex items-center justify-between"><span>Render distance</span><button type="button" onClick={() => cycleDraw(1)} className="border border-[#70402d] px-3 py-1">{DRAW_LABEL[draw]}</button></div>
-          <div className="my-3 flex items-center justify-between"><span>Sound</span><button type="button" onClick={() => { const next = !quiet; setQuiet(next); setMuted(next); if (!next) unlockAudio(); }} className="border border-[#70402d] px-3 py-1">{quiet ? "OFF" : "ON"}</button></div>
-          <button type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); else void document.exitFullscreen?.().catch(() => {}); }} className="mt-2 border border-[#995036] bg-[#27110d] px-6 py-2 font-serif text-base tracking-widest text-[#e8d5c3]">Toggle Fullscreen</button>
-          <p className="mt-3 text-xs text-[#bfae9f]">Volume settings are saved in this browser.</p>
+      {panel === "options" ? panelShell("Optionen", (
+        <div className="ps1-options text-left font-serif text-[13px] uppercase tracking-[0.08em] text-[#d5c5b5]">
+          <label className="ps1-option-row mb-1 flex items-center justify-between gap-4">Musik <strong>{Math.round(music * 100)}%</strong></label>
+          <input aria-label="Musiklautstärke" className="ps1-range mb-4 w-full" type="range" min="0" max="100" step="1" value={Math.round(music * 100)} onChange={(event) => changeMusic(Number(event.currentTarget.value) / 100)} />
+          <label className="ps1-option-row mb-1 flex items-center justify-between gap-4">Soundeffekte <strong>{Math.round(effects * 100)}%</strong></label>
+          <input aria-label="Lautstärke der Soundeffekte" className="ps1-range mb-4 w-full" type="range" min="0" max="100" step="1" value={Math.round(effects * 100)} onChange={(event) => changeEffects(Number(event.currentTarget.value) / 100)} />
+          <div className="ps1-option-row my-3 flex items-center justify-between"><span>Grafik</span><button type="button" onClick={() => cycleGfx(1)} className="ps1-option-value">{GFX_LABEL[gfx]}</button></div>
+          <div className="ps1-option-row my-3 flex items-center justify-between"><span>Sichtweite</span><button type="button" onClick={() => cycleDraw(1)} className="ps1-option-value">{DRAW_LABEL[draw]}</button></div>
+          <div className="ps1-option-row my-3 flex items-center justify-between"><span>Ton</span><button type="button" onClick={() => { const next = !quiet; setQuiet(next); setMuted(next); if (!next) unlockAudio(); }} className="ps1-option-value">{quiet ? "AUS" : "AN"}</button></div>
+          <button type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); else void document.exitFullscreen?.().catch(() => {}); }} className="ps1-panel-button mt-3 px-4 py-2 text-[11px]">Vollbild umschalten</button>
+          <p className="mt-4 text-[10px] tracking-normal text-[#a99482]">Lautstärke und Einstellungen werden lokal gespeichert.</p>
         </div>
       )) : null}
       {panel === "load" ? panelShell("Load Game", (
@@ -679,19 +679,52 @@ export function LastStop() {
       paths: string[],
       start: number,
       span: number,
+      expectedBytes: number,
     ) => {
-      const buffers = await Promise.all(paths.map(async (path) => {
-        const response = await fetch(gameAsset(path));
-        if (!response.ok) throw new Error(`Datei fehlt: ${path}`);
-        const buffer = await response.arrayBuffer();
-        return new Uint8Array(buffer);
-      }));
-      const totalBytes = buffers.reduce((sum, part) => sum + part.byteLength, 0);
-      const joined = new Uint8Array(totalBytes);
+      // Stream the map parts sequentially into one target buffer. Do not fetch
+      // both full files with Promise.all and then make a second full-size copy:
+      // that peak RAM usage caused browser tabs to reload on Xbox / low-memory devices.
+      const joined = new Uint8Array(expectedBytes);
       let offset = 0;
-      for (const part of buffers) {
-        joined.set(part, offset);
-        offset += part.byteLength;
+
+      for (let partIndex = 0; partIndex < paths.length; partIndex++) {
+        const path = paths[partIndex];
+        const response = await fetch(gameAsset(path), { cache: "force-cache" });
+        if (!response.ok) throw new Error(`Datei fehlt: ${path}`);
+
+        if (response.body) {
+          const reader = response.body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (offset + value.byteLength > expectedBytes) {
+                throw new Error("Die Katzenelnbogen-Datei ist größer als erwartet.");
+              }
+              joined.set(value, offset);
+              offset += value.byteLength;
+              if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / expectedBytes)));
+            }
+          } finally {
+            reader.releaseLock();
+          }
+        } else {
+          const part = new Uint8Array(await response.arrayBuffer());
+          if (offset + part.byteLength > expectedBytes) {
+            throw new Error("Die Katzenelnbogen-Datei ist größer als erwartet.");
+          }
+          joined.set(part, offset);
+          offset += part.byteLength;
+          if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / expectedBytes)));
+        }
+
+        if (!dead && partIndex + 1 < paths.length) {
+          setProgress(start + Math.min(span - 1, Math.round((span * offset) / expectedBytes)));
+        }
+      }
+
+      if (offset !== expectedBytes) {
+        throw new Error(`Karten-Datei unvollständig: ${offset} von ${expectedBytes} Bytes geladen.`);
       }
       if (!dead) setProgress(start + span);
       return new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
@@ -713,7 +746,13 @@ export function LastStop() {
 
         if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          const map = await loadChunkedModel(loader, ["/models/katzenelnbogen.glb.part-00", "/models/katzenelnbogen.glb.part-01"], 8, 42);
+          const map = await loadChunkedModel(
+            loader,
+            ["/models/katzenelnbogen.glb.part-00", "/models/katzenelnbogen.glb.part-01"],
+            8,
+            42,
+            88_159_512,
+          );
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
