@@ -28,6 +28,22 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
   };
 }
 
+function stabilizeRoadMaterial(mesh: THREE.Mesh) {
+  const source = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const biased = source.map((material) => {
+    const roadMaterial = material.clone() as THREE.MeshStandardMaterial;
+    // Keep the road just in front of coplanar ground meshes. Clone first so
+    // shared Blender materials on sidewalks/buildings are not changed globally.
+    roadMaterial.polygonOffset = true;
+    roadMaterial.polygonOffsetFactor = -1;
+    roadMaterial.polygonOffsetUnits = -2;
+    roadMaterial.depthWrite = true;
+    roadMaterial.needsUpdate = true;
+    return roadMaterial;
+  });
+  mesh.material = Array.isArray(mesh.material) ? biased : biased[0];
+}
+
 export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   // Preserve the GLB's authored world transforms exactly. Only material and collision setup follows. 
   root.updateWorldMatrix(true, true);
@@ -155,6 +171,9 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const size = box.getSize(new THREE.Vector3());
     const geometryNameForWalkability = mesh.geometry?.name?.toLowerCase() ?? "";
     const objectLabel = `${name} ${geometryNameForWalkability}`;
+    if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel)) {
+      stabilizeRoadMaterial(mesh);
+    }
     if (
       mesh.visible &&
       size.y > 1.35 &&
@@ -247,6 +266,24 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
 
     areas.tank.push(mesh);
   });
+
+  // Give the single authored car a dedicated, reliable player blocker.
+  // Some GLB exports put the collision marker on a parent Group while the
+  // actual child meshes have generic names; the normal mesh-name pass misses it.
+  const carObject =
+    root.getObjectByName("Auto (Kollision)") ??
+    root.getObjectByName("Auto") ??
+    root.getObjectByName("Car") ??
+    root.getObjectByName("Fahrzeug");
+  if (carObject) {
+    carObject.updateWorldMatrix(true, true);
+    const carBounds = new THREE.Box3().setFromObject(carObject);
+    const carSize = carBounds.getSize(new THREE.Vector3());
+    if (!carBounds.isEmpty() && carSize.y > 0.6 && carSize.x > 1.1 && carSize.z > 1.1) {
+      const carBlock = footprint(carBounds, 0.08);
+      if (carBlock) blocks.push(carBlock);
+    }
+  }
 
   if (mapBounds.isEmpty()) {
     throw new Error("Die Katzenelnbogen-Karte enthält keine begehbare Welt.");
