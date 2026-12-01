@@ -679,53 +679,69 @@ export function LastStop() {
       paths: string[],
       start: number,
       span: number,
-      expectedBytes: number,
     ) => {
-      // Stream the map parts sequentially into one target buffer. Do not fetch
-      // both full files with Promise.all and then make a second full-size copy:
-      // that peak RAM usage caused browser tabs to reload on Xbox / low-memory devices.
-      const joined = new Uint8Array(expectedBytes);
-      let offset = 0;
-
-      for (let partIndex = 0; partIndex < paths.length; partIndex++) {
-        const path = paths[partIndex];
+      // Read only response headers first, then stream the parts sequentially
+      // into a single target buffer. This works with both the existing map
+      // and the smaller V4 replacement without allocating two full copies.
+      const responses: Response[] = [];
+      for (const path of paths) {
         const response = await fetch(gameAsset(path), { cache: "force-cache" });
         if (!response.ok) throw new Error(`Datei fehlt: ${path}`);
+        responses.push(response);
+      }
 
-        if (response.body) {
-          const reader = response.body.getReader();
+      const lengths = responses.map((response) => Number(response.headers.get("content-length") ?? 0));
+      const encodings = responses.map((response) => response.headers.get("content-encoding"));
+      const canStreamIntoOneBuffer =
+        responses.every((response) => Boolean(response.body)) &&
+        lengths.every((length) => Number.isSafeInteger(length) && length > 0) &&
+        encodings.every((encoding) => !encoding || encoding === "identity");
+
+      let joined: Uint8Array;
+      let offset = 0;
+
+      if (canStreamIntoOneBuffer) {
+        const totalBytes = lengths.reduce((sum, length) => sum + length, 0);
+        joined = new Uint8Array(totalBytes);
+        for (let partIndex = 0; partIndex < responses.length; partIndex++) {
+          const reader = responses[partIndex].body!.getReader();
           try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) break;
-              if (offset + value.byteLength > expectedBytes) {
-                throw new Error("Die Katzenelnbogen-Datei ist größer als erwartet.");
+              if (offset + value.byteLength > totalBytes) {
+                throw new Error("Die Karten-Datei ist größer als angekündigt.");
               }
               joined.set(value, offset);
               offset += value.byteLength;
-              if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / expectedBytes)));
+              if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / totalBytes)));
             }
           } finally {
             reader.releaseLock();
           }
-        } else {
+        }
+        if (offset !== totalBytes) {
+          throw new Error(`Karten-Datei unvollständig: ${offset} von ${totalBytes} Bytes geladen.`);
+        }
+      } else {
+        // Compatibility fallback for browsers/CDNs that omit Content-Length.
+        const parts: Uint8Array[] = [];
+        let totalBytes = 0;
+        for (const response of responses) {
           const part = new Uint8Array(await response.arrayBuffer());
-          if (offset + part.byteLength > expectedBytes) {
-            throw new Error("Die Katzenelnbogen-Datei ist größer als erwartet.");
-          }
+          parts.push(part);
+          totalBytes += part.byteLength;
+          if (!dead) setProgress(start + Math.round((span * parts.length) / responses.length));
+        }
+        joined = new Uint8Array(totalBytes);
+        offset = 0;
+        for (const part of parts) {
           joined.set(part, offset);
           offset += part.byteLength;
-          if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / expectedBytes)));
         }
-
-        if (!dead && partIndex + 1 < paths.length) {
-          setProgress(start + Math.min(span - 1, Math.round((span * offset) / expectedBytes)));
-        }
+        parts.length = 0;
       }
 
-      if (offset !== expectedBytes) {
-        throw new Error(`Karten-Datei unvollständig: ${offset} von ${expectedBytes} Bytes geladen.`);
-      }
       if (!dead) setProgress(start + span);
       return new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
         loader.parse(joined.buffer, gameAsset("/models/"), resolve, reject);
@@ -751,7 +767,6 @@ export function LastStop() {
             ["/models/katzenelnbogen.glb.part-00", "/models/katzenelnbogen.glb.part-01"],
             8,
             42,
-            88_159_512,
           );
           if (dead) return;
           await paint("Figur Kiko", 54);
