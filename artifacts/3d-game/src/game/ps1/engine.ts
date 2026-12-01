@@ -518,6 +518,8 @@ export class NightEngine {
   private onPadConnected: (event: GamepadEvent) => void;
   private onPadDisconnected: (event: GamepadEvent) => void;
   private performanceLocked = false;
+  private fogBoundaryNotice = 0;
+  private boundaryFog: THREE.Group | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -582,6 +584,7 @@ export class NightEngine {
       this.areas = pack.areas;
       this.indexProps();
       this.scene.add(pack.group);
+      if (this.testMode) this.buildChapterBoundaryFog(pack.bounds);
       SHOTS = shotsFor(pack.anchors);
       walk.minX = pack.bounds.minX;
       walk.maxX = pack.bounds.maxX;
@@ -2380,6 +2383,41 @@ export class NightEngine {
     stepMarius(this.marius, gait, dt, this.life);
   }
 
+  private buildChapterBoundaryFog(bounds: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+    const group = new THREE.Group();
+    group.name = "chapter2-boundary-fog";
+    const width = Math.max(12, bounds.maxX - bounds.minX);
+    const depth = Math.max(12, bounds.maxZ - bounds.minZ);
+    const height = 13;
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x777783,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    const addWall = (w: number, d: number, x: number, z: number) => {
+      for (let layer = 0; layer < 3; layer++) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, height), material.clone());
+        mesh.position.set(x, height * 0.5, z);
+        mesh.rotation.y = d > w ? Math.PI / 2 : 0;
+        mesh.position.x += d > w ? (layer - 1) * 1.2 : 0;
+        mesh.position.z += d > w ? 0 : (layer - 1) * 1.2;
+        (mesh.material as THREE.MeshBasicMaterial).opacity = 0.24 + layer * 0.06;
+        mesh.renderOrder = 3 + layer;
+        mesh.frustumCulled = false;
+        group.add(mesh);
+      }
+    };
+    addWall(depth, 0, (bounds.minX + bounds.maxX) / 2, bounds.minZ);
+    addWall(depth, 0, (bounds.minX + bounds.maxX) / 2, bounds.maxZ);
+    addWall(width, 0, bounds.minX, (bounds.minZ + bounds.maxZ) / 2);
+    addWall(width, 0, bounds.maxX, (bounds.minZ + bounds.maxZ) / 2);
+    this.scene.add(group);
+    this.boundaryFog = group;
+  }
+
   private turnToward(mx: number, mz: number, dt: number) {
     if (mx * mx + mz * mz < 1e-6) return;
     const want = Math.atan2(mx, mz);
@@ -2430,6 +2468,19 @@ export class NightEngine {
     }
     const solid = this.collide(px, pz);
     const bounded = inBounds(solid.x, solid.z);
+    if (this.testMode) {
+      const margin = 1.6;
+      const bx = clamp(bounded.x, walk.minX + margin, walk.maxX - margin);
+      const bz = clamp(bounded.z, walk.minZ + margin, walk.maxZ - margin);
+      const hitBoundary = Math.abs(bx - bounded.x) > 0.001 || Math.abs(bz - bounded.z) > 0.001;
+      if (hitBoundary && this.now >= this.fogBoundaryNotice) {
+        this.fogBoundaryNotice = this.now + 3.5;
+        this.hint("Hier fühle ich mich unwohl. Der Nebel ist zu dicht – ich komme nicht hindurch. Ich sollte umkehren.");
+        this.emit();
+      }
+      this.setPlayerPosition(bx, bz);
+      return;
+    }
     this.setPlayerPosition(bounded.x, bounded.z);
   }
 
