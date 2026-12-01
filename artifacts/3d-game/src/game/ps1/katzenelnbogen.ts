@@ -46,12 +46,20 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     if (!/kollision|collision/.test(groupName)) return;
     if (/straße|strasse|road|boden|treppe|stufe|begehbar|betrettbar|walkable/.test(groupName)) return;
 
+    // GLTFLoader wraps a mesh-bearing Blender node in a Group. The previous
+    // exception in the later mesh traversal was therefore too late: this
+    // group pass had already created the oversized invisible AABB.
+    const knownRoadBlockerGroup =
+      /haus\s*\(kollision\)\.004|haus\s*\(kollision\)\.029/i.test(groupName);
+
     object.traverse((child) => {
       const childMesh = child as THREE.Mesh;
       if (!childMesh.isMesh) return;
       groupedCollisionMeshes.add(childMesh);
       const label = `${groupName} ${childMesh.name} ${childMesh.geometry?.name ?? ""}`.toLowerCase();
-      if (IRREGULAR_WALL.test(label)) return;
+      const knownRoadBlockerMesh =
+        /yellow_corner_travel_agency|castle_wall_and_tower/i.test(label);
+      if (knownRoadBlockerGroup || knownRoadBlockerMesh || IRREGULAR_WALL.test(label)) return;
 
       childMesh.updateWorldMatrix(true, false);
       const childBox = new THREE.Box3().setFromObject(childMesh);
