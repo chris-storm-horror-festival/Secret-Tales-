@@ -1,0 +1,1452 @@
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { BookOpen, Volume2, VolumeX } from "lucide-react";
+import { euro } from "@/game/data";
+import { MENU_POSTER } from "@/game/menuPoster";
+import { gameAsset } from "@/game/assets";
+import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
+import type { NightEngine, Snapshot } from "@/game/ps1/engine";
+import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, type GfxLevel, type DrawLevel } from "@/game/ps1/engine";
+import { Shelf } from "@/game/Shelf";
+import MapSelection, { type MapId } from "@/components/MapSelection";
+
+const EMPTY: Snapshot = {
+  phase: "title",
+  line: null,
+  blurb: null,
+  aside: null,
+  reading: null,
+  checked: [],
+  nearSpiegel: false,
+  nearMouth: false,
+  nearId: false,
+  ready: false,
+  waiting: false,
+  context: null,
+  notice: null,
+  customer: null,
+  role: null,
+  basket: 0,
+  cash: 0,
+  strikes: 0,
+  night: 1,
+  index: 0,
+  total: 5,
+  clock: "22:41",
+  best: { bestStreak: 0, bestCash: 0 },
+  note: false,
+  portrait: null,
+  muted: false,
+  shot: "SÄULEN",
+  gait: "idle",
+  life: 100,
+  look: null,
+  lock: false,
+  lockHint: "",
+  seal: "",
+  brief: false,
+  popup: false,
+  qte: 0,
+  qteBar: 0,
+  map: false,
+  load: null,
+  loadBar: 0,
+  paused: false,
+  padOn: false,
+  padXbox: false,
+  padSeq: 0,
+  padEdge: "",
+  inv: false,
+  slots: [null, null, null],
+  slot: 0,
+};
+
+function TitleMenu({
+  label,
+  ready,
+  error,
+  onStart,
+  onChooseMap,
+  padOn,
+}: {
+  label: string;
+  ready: boolean;
+  error: string | null;
+  onStart: () => void;
+  onChooseMap: () => void;
+  padOn: boolean;
+}) {
+  const [sharp, setSharp] = useState(false);
+  const [panel, setPanel] = useState<"main" | "settings">("main");
+  const [index, setIndex] = useState(0);
+  const [music, setMusic] = useState(musicLevelNow);
+  const [effects, setEffects] = useState(sfxLevelNow);
+  const [quiet, setQuiet] = useState(isMuted);
+  const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
+  const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const [card, setCard] = useState<"off" | "flash" | "hold" | "out">("off");
+  const count = panel === "main" ? 3 : 6;
+  const cycleGfx = useCallback((dir: 1 | -1) => {
+    const order: GfxLevel[] = ["low", "mid", "high"];
+    setGfx((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeGfx(next);
+      return next;
+    });
+  }, []);
+
+  const cycleDraw = useCallback((dir: 1 | -1) => {
+    const order: DrawLevel[] = ["low", "mid", "high"];
+    setDraw((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeDraw(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    preloadSfx();
+    preloadTitleSting();
+  }, []);
+
+  const begin = useCallback(() => {
+    if (!ready || card !== "off") return;
+    unlockAudio();
+    setCard("flash");
+    const sting = playTitleSting();
+    window.setTimeout(() => setCard("hold"), 80);
+    const hold = new Promise<void>((resolve) => window.setTimeout(resolve, 2100));
+    void Promise.all([sting, hold]).then(() => {
+      setCard("out");
+      window.setTimeout(() => {
+        endTitleSting();
+        void startMusic();
+        onStart();
+      }, 480);
+    });
+  }, [card, onStart, ready]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      const up = event.code === "ArrowUp" || event.code === "KeyW";
+      const down = event.code === "ArrowDown" || event.code === "KeyS";
+      const left = event.code === "ArrowLeft" || event.code === "KeyA";
+      const right = event.code === "ArrowRight" || event.code === "KeyD";
+      const ok = event.code === "Enter" || event.code === "Space";
+      const back = event.code === "Escape";
+      if (!up && !down && !left && !right && !ok && !back) return;
+      event.preventDefault();
+      unlockAudio();
+      if (back && panel === "settings") {
+        playClip("menuClose", 0.5);
+        setPanel("main");
+        setIndex(2);
+        return;
+      }
+      if (up || down) {
+        playClip("menuClick", 0.5);
+        setIndex((current) => (current + (down ? 1 : count - 1)) % count);
+        return;
+      }
+      if (panel === "settings" && (left || right)) {
+        playClip("menuClick", 0.4);
+        const step = right ? 0.05 : -0.05;
+        if (index === 0) {
+          const next = Math.min(1, Math.max(0, music + step));
+          setMusic(next);
+          setMusicLevel(next);
+        } else if (index === 1) {
+          const next = Math.min(1, Math.max(0, effects + step));
+          setEffects(next);
+          setSfxLevel(next);
+        } else if (index === 2) {
+          cycleGfx(right ? 1 : -1);
+        } else if (index === 3) {
+          cycleDraw(right ? 1 : -1);
+        }
+        return;
+      }
+      if (!ok) return;
+      if (panel === "main") {
+        if (index === 0) {
+          begin();
+        } else if (index === 1) {
+          onChooseMap();
+        } else if (index === 2) {
+          playClip("menuOpen", 0.5);
+          setPanel("settings");
+          setIndex(0);
+        }
+        return;
+      }
+      if (index === 4) {
+        const next = !quiet;
+        setQuiet(next);
+        setMuted(next);
+        if (!next) playClip("menuClick", 0.5);
+      } else if (index === 5) {
+        playClip("menuClose", 0.5);
+        setPanel("main");
+        setIndex(2);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [begin, count, cycleDraw, cycleGfx, effects, index, music, onChooseMap, panel, quiet, ready]);
+
+  const row = (n: number, text: string, onClick: () => void) => (
+    <button
+      type="button"
+      data-testid={n === 0 && panel === "main" ? "start" : undefined}
+      onMouseEnter={() => setIndex(n)}
+      onClick={() => {
+        setIndex(n);
+        onClick();
+      }}
+      className={`font-display text-xs font-bold tracking-[0.28em] [text-shadow:2px_2px_0_#000] sm:text-sm ${index === n ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+    >
+      {index === n ? "► " : ""}
+      {text}
+    </button>
+  );
+
+  return (
+    <section className="absolute inset-0 z-50 overflow-hidden bg-black text-[#d7cbb8]">
+      <img src={MENU_POSTER} alt="" className="absolute inset-0 h-full w-full object-contain" />
+      <img
+        src={gameAsset("/start-menu.jpg")}
+        alt=""
+        onLoad={() => setSharp(true)}
+        className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-300 ${sharp ? "opacity-100" : "opacity-0"}`}
+      />
+      <div className="absolute inset-0 bg-black/25" />
+      <div className="relative flex h-full flex-col items-center justify-center px-4 text-center">
+        <h1 className="font-display text-3xl font-bold leading-tight tracking-[0.22em] text-[#efe6d6] [text-shadow:3px_3px_0_#000] sm:text-5xl">
+          SECRET OF
+          <br />
+          BERGHEIM
+        </h1>
+        {panel === "main" ? (
+          <div className="mt-8 flex flex-col items-center gap-3">
+            {row(0, ready ? "SPIEL STARTEN" : label, () => {
+              begin();
+            })}
+            {row(1, "KARTE WÄHLEN", onChooseMap)}
+            {row(2, "EINSTELLUNGEN", () => {
+              unlockAudio();
+              playClip("menuOpen", 0.5);
+              setPanel("settings");
+              setIndex(0);
+            })}
+            <p className="font-display text-[10px] tracking-[0.22em] text-[#b7aa96]">
+              {error ?? (padOn ? "XBOX AKTIV · STICK · A" : "W S ODER PFEILE · ENTER")}
+            </p>
+          </div>
+        ) : (
+          <div className="mt-6 w-72 border border-[#efe6d6]/50 bg-black/75 px-4 py-4 text-left">
+            <p className="text-center font-display text-xs tracking-[0.32em] text-[#efe6d6]">EINSTELLUNGEN</p>
+            <div className="mt-4 flex flex-col gap-3">
+              {row(0, `MUSIK ${Math.round(music * 100)}%`, () => undefined)}
+              {row(1, `EFFEKTE ${Math.round(effects * 100)}%`, () => undefined)}
+              {row(2, `GRAFIK ${GFX_LABEL[gfx]}`, () => cycleGfx(1))}
+              {row(3, `RENDER ${DRAW_LABEL[draw]} ${draw === "low" ? "20M" : draw === "mid" ? "30M" : "42M"}`, () => cycleDraw(1))}
+              {row(4, quiet ? "TON AN" : "TON AUS", () => {
+                const next = !quiet;
+                setQuiet(next);
+                setMuted(next);
+                if (!next) {
+                  unlockAudio();
+                  playClip("menuClick", 0.5);
+                }
+              })}
+              {row(5, "ZURÜCK", () => {
+                playClip("menuClose", 0.5);
+                setPanel("main");
+                setIndex(2);
+              })}
+            </div>
+            <p className="mt-3 font-display text-[10px] leading-relaxed tracking-wide text-[#b7aa96]">
+              {padOn
+                ? "XBOX AKTIV. STICK bewegen, A bestätigen, B zurück. Links und rechts ändern Lautstärke und Grafik. Im Spiel: LS laufen, RS gucken, A untersuchen, Esc ist Menu."
+                : "A D ändert Lautstärke und Grafik. Niedrig fürs MacBook, Hoch für den iMac. Im Spiel: W vor, S zurück, A D drehen, E untersuchen, Shift laufen, Esc Pause."}
+            </p>
+          </div>
+        )}
+      </div>
+      {card !== "off" ? (
+        <div
+          className={`absolute inset-0 z-[80] flex items-center justify-center transition-opacity duration-500 ${card === "flash" ? "bg-white" : "bg-black"} ${card === "out" ? "opacity-0" : "opacity-100"}`}
+        >
+          {card === "hold" || card === "out" ? (
+            <h2 className="title-sting px-6 text-center font-display text-5xl font-bold leading-none tracking-[0.32em] text-[#efe6d6] sm:text-7xl">
+              SECRET OF
+              <br />
+              BERGHEIM
+            </h2>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function PauseMenu({
+  onResume,
+  onRestart,
+  onMenu,
+  padOn,
+}: {
+  onResume: () => void;
+  onRestart: () => void;
+  onMenu: () => void;
+  padOn: boolean;
+}) {
+  const [index, setIndex] = useState(0);
+  const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
+  const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const items = [
+    { label: "WEITER", run: onResume },
+    { label: "NEU STARTEN", run: onRestart },
+    { label: "ZURÜCK ZUM MENÜ", run: onMenu },
+  ];
+  const cycleGfx = (dir: 1 | -1) => {
+    const order: GfxLevel[] = ["low", "mid", "high"];
+    setGfx((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeGfx(next);
+      return next;
+    });
+  };
+  const cycleDraw = (dir: 1 | -1) => {
+    const order: DrawLevel[] = ["low", "mid", "high"];
+    setDraw((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeDraw(next);
+      return next;
+    });
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      const up = event.code === "ArrowUp" || event.code === "KeyW";
+      const down = event.code === "ArrowDown" || event.code === "KeyS";
+      const left = event.code === "ArrowLeft" || event.code === "KeyA";
+      const right = event.code === "ArrowRight" || event.code === "KeyD";
+      const ok = event.code === "Enter" || event.code === "Space";
+      if (!up && !down && !left && !right && !ok) return;
+      event.preventDefault();
+      unlockAudio();
+      if (up || down) {
+        playClip("menuClick", 0.5);
+        setIndex((current) => (current + (down ? 1 : 5 - 1)) % 5);
+        return;
+      }
+      if ((index === 3 || index === 4) && (left || right || ok)) {
+        playClip("menuClick", 0.4);
+        if (index === 3) cycleGfx(left ? -1 : 1);
+        else cycleDraw(left ? -1 : 1);
+        return;
+      }
+      if (ok) items[index]?.run();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, onMenu, onRestart, onResume]);
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70">
+      <div className="flex w-64 flex-col items-center gap-3 border border-[#efe6d6]/60 bg-black/85 px-4 py-5 text-center">
+        <p className="font-display text-xs tracking-[0.35em] text-[#efe6d6]">PAUSE</p>
+        {items.map((item, n) => (
+          <button
+            key={item.label}
+            type="button"
+            onMouseEnter={() => setIndex(n)}
+            onClick={() => {
+              setIndex(n);
+              item.run();
+            }}
+            className={`font-display text-xs font-bold tracking-[0.28em] ${index === n ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+          >
+            {index === n ? "► " : ""}
+            {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onMouseEnter={() => setIndex(3)}
+          onClick={() => {
+            setIndex(3);
+            cycleGfx(1);
+          }}
+          className={`font-display text-xs font-bold tracking-[0.28em] ${index === 3 ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+        >
+          {index === 3 ? "► " : ""}
+          GRAFIK {GFX_LABEL[gfx]}
+        </button>
+        <button
+          type="button"
+          onMouseEnter={() => setIndex(4)}
+          onClick={() => {
+            setIndex(4);
+            cycleDraw(1);
+          }}
+          className={`font-display text-xs font-bold tracking-[0.28em] ${index === 4 ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+        >
+          {index === 4 ? "► " : ""}
+          RENDER {DRAW_LABEL[draw]} {draw === "low" ? "20M" : draw === "mid" ? "30M" : "42M"}
+        </button>
+        <p className="font-display text-[10px] tracking-[0.2em] text-[#b7aa96]">{padOn ? "XBOX AKTIV · STICK · A · B" : "W S · ENTER · ESC"}</p>
+      </div>
+    </div>
+  );
+}
+
+function BootScreen({
+  gate,
+  progress,
+  label,
+  error,
+  onIntroEnd,
+  onPress,
+}: {
+  gate: "shelf" | "select" | "intro" | "press" | "load" | "menu";
+  progress: number;
+  label: string;
+  error: string | null;
+  onIntroEnd: () => void;
+  onPress: () => void;
+}) {
+  const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
+
+  useEffect(() => {
+    if (gate !== "intro") return;
+    const timers = [
+      window.setTimeout(() => {
+        setFrame("mark");
+        playBootTone("mark");
+      }, 1100),
+      window.setTimeout(() => setFrame("gap"), 6400),
+      window.setTimeout(() => {
+        setFrame("title");
+        playBootTone("title");
+      }, 7200),
+      window.setTimeout(onIntroEnd, 11800),
+    ];
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [gate, onIntroEnd]);
+
+  useEffect(() => {
+    if (gate !== "press") return;
+    const go = (event: Event) => {
+      event.preventDefault();
+      onPress();
+    };
+    window.addEventListener("keydown", go);
+    window.addEventListener("pointerdown", go);
+    let raf = 0;
+    let held = false;
+    const tick = () => {
+      const pads = navigator.getGamepads?.();
+      let down = false;
+      if (pads) {
+        for (const pad of pads) {
+          if (pad?.connected && pad.buttons.some((button) => button.pressed || button.value > 0.5)) down = true;
+        }
+      }
+      if (down && !held) {
+        window.requestAnimationFrame(() => {
+          unlockAudio();
+          onPress();
+        });
+      }
+      held = down;
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener("keydown", go);
+      window.removeEventListener("pointerdown", go);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [gate, onPress]);
+
+  if (gate === "menu" || gate === "shelf" || gate === "select") return null;
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black text-[#efe6d6]">
+      {gate === "intro" && frame === "mark" ? (
+        <div className="grid h-full place-items-center bg-[#cfcfcf] text-[#171717]">
+          <div className="flex flex-col items-center">
+            <p className="font-display text-4xl font-black tracking-[0.28em] sm:text-6xl">BERGFILM</p>
+            <div className="relative my-6 size-36 rotate-45 bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000] shadow-[8px_8px_0_#2b2b2b]">
+              <div className="absolute inset-[18%] bg-[#cfcfcf]" />
+              <div className="absolute inset-[34%] bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000]" />
+            </div>
+            <p className="font-display text-xs tracking-[0.46em]">UNTERHALTUNG</p>
+          </div>
+        </div>
+      ) : null}
+      {gate === "intro" && frame === "title" ? (
+        <div className="grid h-full place-items-center">
+          <div className="text-center">
+            <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET OF</p>
+            <p className="mt-3 font-display text-5xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-7xl">
+              BERGHEIM
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {gate === "press" ? (
+        <div className="grid h-full place-items-center">
+          <p className="animate-pulse px-6 text-center font-display text-sm tracking-[0.32em] sm:text-base">
+            BELIEBIGE TASTE DRÜCKEN
+          </p>
+        </div>
+      ) : null}
+      {gate === "load" ? (
+        <div className="grid h-full place-items-center px-6">
+          <div className="w-full max-w-xs text-center">
+            <p className="font-display text-xs tracking-[0.4em]">WIRD GELADEN</p>
+            <div className="mt-4 h-3 border border-[#efe6d6]">
+              <div className="h-full bg-[#efe6d6]" style={{ width: `${Math.max(2, Math.min(100, progress))}%` }} />
+            </div>
+            <p className="mt-3 font-display text-xs tracking-[0.28em]">{Math.round(progress)}%</p>
+            <p className="mt-2 font-display text-[10px] tracking-[0.22em] text-[#b7aa96]">{error ?? label}</p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function LastStop() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<NightEngine | null>(null);
+  const [snap, setSnap] = useState<Snapshot>(EMPTY);
+  const [ready, setReady] = useState(false);
+  const [selectedMap, setSelectedMap] = useState<MapId>("bergheim");
+  const [loadedMap, setLoadedMap] = useState<MapId | null>(null);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [boot, setBoot] = useState("Dateien");
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("shelf");
+  const [progress, setProgress] = useState(0);
+  const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId } | null>(null);
+  const loadSequence = useRef(0);
+  const wantsStart = useRef<boolean | null>(null);
+  const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "press" : current)), []);
+  const pressBoot = useCallback(() => {
+    unlockAudio();
+    playClip("menuClick", 0.7);
+    setGate("select");
+  }, []);
+
+  useEffect(() => {
+    followPadAudio();
+  }, []);
+
+  useEffect(() => {
+    if (gate !== "menu") return;
+    unlockAudio();
+    void startMusic();
+  }, [gate]);
+
+  useEffect(() => {
+    if (!snap.padSeq || !snap.padEdge) return;
+    if (snap.phase !== "title" && !snap.paused) return;
+    const code =
+      snap.padEdge === "up" ? "ArrowUp" :
+      snap.padEdge === "down" ? "ArrowDown" :
+      snap.padEdge === "left" ? "ArrowLeft" :
+      snap.padEdge === "right" ? "ArrowRight" :
+      snap.padEdge === "a" ? "Enter" :
+      snap.padEdge === "b" ? "Escape" :
+      "";
+    if (!code) return;
+    window.dispatchEvent(new KeyboardEvent("keydown", { code }));
+  }, [snap.padSeq]);
+
+  useEffect(() => {
+    const request = loadRequest;
+    if (!request) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let dead = false;
+    let completed = false;
+    let engine: NightEngine | null = null;
+    let unsubscribe = () => {};
+    let draco: import("three/addons/loaders/DRACOLoader.js").DRACOLoader | null = null;
+
+    const paint = (label: string, percent: number) =>
+      new Promise<void>((resolve) => {
+        if (!dead) {
+          setBoot(label);
+          setProgress(percent);
+        }
+        window.setTimeout(resolve, 40);
+      });
+    const loadImage = (path: string) =>
+      new Promise<HTMLImageElement | null>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = gameAsset(path);
+      });
+    const loadBuffer = async (path: string, optional = false) => {
+      const response = await fetch(gameAsset(path));
+      if (!response.ok) {
+        if (optional) return null;
+        throw new Error(`Datei fehlt: ${path}`);
+      }
+      return response.arrayBuffer();
+    };
+
+    const loadModel = (
+      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
+      path: string,
+      start: number,
+      span: number,
+    ) =>
+      new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
+        loader.load(
+          gameAsset(path),
+          resolve,
+          (event) => {
+            if (!dead && event.total > 0) {
+              setProgress(start + Math.min(span, Math.round((span * event.loaded) / event.total)));
+            }
+          },
+          reject,
+        );
+      });
+
+    const loadChunkedModel = async (
+      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
+      paths: string[],
+      start: number,
+      span: number,
+    ) => {
+      const buffers = await Promise.all(paths.map(async (path) => {
+        const response = await fetch(gameAsset(path));
+        if (!response.ok) throw new Error(`Datei fehlt: ${path}`);
+        const buffer = await response.arrayBuffer();
+        return new Uint8Array(buffer);
+      }));
+      const totalBytes = buffers.reduce((sum, part) => sum + part.byteLength, 0);
+      const joined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of buffers) {
+        joined.set(part, offset);
+        offset += part.byteLength;
+      }
+      if (!dead) setProgress(start + span);
+      return new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
+        loader.parse(joined.buffer, gameAsset("/models/"), resolve, reject);
+      });
+    };
+
+    void (async () => {
+      try {
+        const [{ NightEngine: Engine }, { GLTFLoader }, { DRACOLoader }] = await Promise.all([
+          import("@/game/ps1/engine"),
+          import("three/addons/loaders/GLTFLoader.js"),
+          import("three/addons/loaders/DRACOLoader.js"),
+        ]);
+        draco = new DRACOLoader();
+        draco.setDecoderPath(gameAsset("/draco/"));
+        const loader = new GLTFLoader();
+        loader.setDRACOLoader(draco);
+
+        if (request.map === "katzenelnbogen") {
+          await paint("Karte Katzenelnbogen", 6);
+          const map = await loadChunkedModel(loader, ["/models/katzenelnbogen.glb.part-00", "/models/katzenelnbogen.glb.part-01"], 8, 42);
+          if (dead) return;
+          await paint("Figur Kiko", 54);
+          const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
+          if (dead) return;
+          const { installKikoCharacter } = await import("@/game/ps1/actors");
+          installKikoCharacter(character.scene, character.animations);
+          const { prepareKatzenelnbogen } = await import("@/game/ps1/katzenelnbogen");
+          await paint("Welt wird vorbereitet", 96);
+          engine = new Engine(canvas, prepareKatzenelnbogen(map.scene), {
+            characterId: "kiko",
+            testMode: true,
+          });
+        } else {
+          await paint("Bergheim laden", 4);
+          const [
+            buffer,
+            station,
+            image,
+            stationImage,
+            sign,
+            signImage,
+            signGlow,
+            car,
+            carImage,
+            snow,
+          ] = await Promise.all([
+            loadBuffer("/models/marius.bin"),
+            loadBuffer("/models/station.bin", true),
+            loadImage("/models/marius-tex.jpg"),
+            loadImage("/models/station-tex.jpg"),
+            loadBuffer("/models/sign.bin", true),
+            loadImage("/models/sign-tex.jpg"),
+            loadImage("/models/sign-glow.png"),
+            loadBuffer("/models/car.bin", true),
+            loadImage("/models/car-tex.jpg"),
+            loadImage("/art/snow-ground.jpg"),
+          ]);
+          if (dead || !buffer) return;
+          const [
+            { installMariusMesh, installMariusClips, addMariusClip },
+            { installStationMesh },
+            { installSignMesh },
+            { installCarMesh },
+            { installSnowGround },
+          ] = await Promise.all([
+            import("@/game/ps1/actors"),
+            import("@/game/ps1/station"),
+            import("@/game/ps1/sign"),
+            import("@/game/ps1/car"),
+            import("@/game/ps1/world"),
+          ]);
+          installMariusMesh(buffer, image);
+          await paint("Bewegung laden", 18);
+          const [idle, walk, back, sprint, sneak, shove, hurt, body, face] = await Promise.all([
+            loadBuffer("/models/marius-idle.fbx"),
+            loadBuffer("/models/marius-walk.fbx"),
+            loadBuffer("/models/marius-back.fbx"),
+            loadBuffer("/models/marius-sprint.fbx"),
+            loadBuffer("/models/marius-sneak.fbx"),
+            loadBuffer("/models/marius-shove.fbx"),
+            loadBuffer("/models/marius-hurt.fbx", true),
+            loadImage("/models/marius-body.png"),
+            loadImage("/models/marius-face.png"),
+          ]);
+          if (dead || !idle || !walk || !back || !sprint || !sneak || !shove) return;
+          await paint("Figur vorbereiten", 34);
+          installMariusClips(idle, body, face);
+          addMariusClip("walk", walk);
+          addMariusClip("back", back);
+          addMariusClip("run", sprint);
+          addMariusClip("sneak", sneak);
+          addMariusClip("shove", shove);
+          if (hurt) addMariusClip("hurt", hurt);
+          if (station) installStationMesh(station, stationImage);
+          if (sign) installSignMesh(sign, signImage, signGlow);
+          if (car) installCarMesh(car, carImage);
+          installSnowGround(snow);
+
+          await paint("Karte Bergheim", 40);
+          const map = await loadModel(loader, "/models/bergheim.bin?v=14", 42, 46);
+          if (dead) return;
+          const { prepareMap } = await import("@/game/ps1/mapload");
+          await paint("Welt wird vorbereitet", 92);
+          engine = new Engine(canvas, prepareMap(map.scene));
+          await paint("Gegner laden", 96);
+          try {
+            const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+            const [modelBuf, idleBuf, walkBuf, hitBuf, randomBuf] = await Promise.all([
+              loadBuffer("/models/monster.fbx"),
+              loadBuffer("/models/monster-idle.fbx"),
+              loadBuffer("/models/monster-walk.fbx"),
+              loadBuffer("/models/monster-hit.fbx"),
+              loadBuffer("/models/monster-random.fbx"),
+            ]);
+            if (modelBuf && idleBuf && walkBuf && hitBuf && randomBuf && engine) {
+              const monster = new FBXLoader().parse(modelBuf, gameAsset("/models/"));
+              const texture = await loadImage("/models/MonsterPSX_Diffuse.png");
+              if (texture) {
+                const { Texture, SRGBColorSpace, NearestFilter } = await import("three");
+                const mapTexture = new Texture(texture);
+                mapTexture.needsUpdate = true;
+                mapTexture.colorSpace = SRGBColorSpace;
+                mapTexture.magFilter = NearestFilter;
+                mapTexture.minFilter = NearestFilter;
+                monster.traverse((object) => {
+                  const mesh = object as import("three").Mesh;
+                  if (!mesh.isMesh) return;
+                  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                  for (const material of materials) {
+                    if (!material) continue;
+                    const standard = material as import("three").MeshStandardMaterial;
+                    standard.map = mapTexture;
+                    standard.needsUpdate = true;
+                  }
+                });
+              }
+              engine.attachReaper(monster, idleBuf, walkBuf, hitBuf, randomBuf);
+            }
+          } catch (error) {
+            console.error("Gegner konnten nicht geladen werden:", error);
+          }
+          try {
+            const kit = await loadModel(loader, "/models/medkit.glb", 96, 0);
+            if (engine) engine.attachMedkits(kit.scene);
+          } catch (error) {
+            console.error("Medikits konnten nicht geladen werden:", error);
+          }
+        }
+
+        if (!engine || dead) {
+          engine?.dispose();
+          return;
+        }
+        engineRef.current = engine;
+        window.__controlsTest = engine.probe;
+        setSnap(engine.snapshot());
+        setProgress(100);
+        setReady(true);
+        setLoadedMap(request.map);
+        setBootError(null);
+        const activeEngine = engine;
+        unsubscribe = activeEngine.subscribe(() => setSnap(activeEngine.snapshot()));
+        engine.start();
+        completed = true;
+        setGate("menu");
+        if (wantsStart.current !== null) {
+          const keep = wantsStart.current;
+          wantsStart.current = null;
+          engine.begin(keep);
+        }
+        setBoot("Start");
+      } catch (error) {
+        console.error("Das Spiel konnte nicht geladen werden:", error);
+        if (!dead) {
+          setBootError("Laden fehlgeschlagen. Prüfe die Verbindung und starte die Karte erneut.");
+          setBoot("Laden fehlgeschlagen");
+          setGate("select");
+        }
+      }
+    })();
+
+    return () => {
+      dead = true;
+      unsubscribe();
+      if (!completed) engine?.dispose();
+      draco?.dispose();
+    };
+  }, [loadRequest?.id]);
+
+  useEffect(() => () => {
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    delete window.__controlsTest;
+  }, []);
+
+  const eng = engineRef.current;
+  const playing = snap.phase === "intro" || snap.phase === "play" || snap.phase === "beat";
+  const spoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "MARIUS", text: snap.aside } : null);
+
+  function startSelectedMap() {
+    setMapPickerOpen(false);
+    const engine = engineRef.current;
+    if (engine && loadedMap === selectedMap) {
+      setBootError(null);
+      engine.begin(false);
+      return;
+    }
+    engine?.dispose();
+    engineRef.current = null;
+    delete window.__controlsTest;
+    wantsStart.current = false;
+    setReady(false);
+    setBootError(null);
+    setProgress(2);
+    setGate("load");
+    setLoadRequest({ id: ++loadSequence.current, map: selectedMap });
+  }
+
+  function backFromMapPicker() {
+    if (gate === "select") {
+      setGate("shelf");
+    } else {
+      setMapPickerOpen(false);
+    }
+  }
+
+  function armStart(keep: boolean) {
+    const engine = engineRef.current;
+    if (!engine) {
+      wantsStart.current = keep;
+      setBoot("Gleich, die Karte kommt");
+      return;
+    }
+    engine.begin(keep);
+  }
+
+  return (
+    <main className="relative flex h-svh w-full items-center justify-center overflow-hidden bg-black text-paper">
+      <div className="game-stage relative overflow-hidden bg-asphalt">
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]"
+      />
+      {gate === "shelf" ? <Shelf onPlay={() => setGate("select")} /> : null}
+      {gate === "select" || mapPickerOpen ? (
+        <MapSelection
+          selectedMap={selectedMap}
+          onSelect={setSelectedMap}
+          onStart={startSelectedMap}
+          onBack={backFromMapPicker}
+          error={bootError}
+        />
+      ) : null}
+      <div className="vhs pointer-events-none absolute inset-0 z-20" aria-hidden />
+
+      <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
+        <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
+          {loadedMap === "katzenelnbogen" ? (
+            <span className="grid size-11 place-items-center border border-amber bg-counter font-display text-xl font-bold text-amber">K</span>
+          ) : (
+            <img src={gameAsset("/art/marius.jpg")} alt="" className="size-11 object-cover object-top" />
+          )}
+          <div>
+            <p className="font-display text-lg font-bold leading-none tracking-widest text-amber">
+              {loadedMap === "katzenelnbogen" ? "KIKO" : "MARIUS"}
+            </p>
+            <p className="font-display text-xs tracking-widest text-muted tabular-nums">
+              {loadedMap === "katzenelnbogen"
+                ? "KATZENELNBOGEN DLC · TEST"
+                : playing || snap.phase === "beat"
+                ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}`
+                : "SECRET OF BERGHEIM"}
+              {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
+            </p>
+            {loadedMap !== "katzenelnbogen" ? <Life life={snap.life} /> : null}
+          </div>
+        </div>
+        <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
+          {loadedMap !== "katzenelnbogen" ? (
+            <>
+              <IconButton label="Notiz" onClick={() => eng?.openNote()}>
+                <BookOpen aria-hidden />
+              </IconButton>
+              <IconButton label="Inventar" onClick={() => eng?.toggleInv()}>
+                <span className="font-display text-[11px] font-bold tracking-widest">I</span>
+              </IconButton>
+              <IconButton label="Karte" onClick={() => eng?.toggleMap()}>
+                <span className="font-display text-[11px] font-bold tracking-widest">M</span>
+              </IconButton>
+            </>
+          ) : null}
+          <IconButton label={snap.muted ? "Ton an" : "Ton aus"} onClick={() => eng?.toggleMute()}>
+            {snap.muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
+          </IconButton>
+        </div>
+      </header>
+
+      {snap.phase === "title" && gate === "menu" && !mapPickerOpen ? (
+        <TitleMenu
+          label={boot}
+          ready={ready}
+          error={bootError}
+          onStart={startSelectedMap}
+          onChooseMap={() => setMapPickerOpen(true)}
+          padOn={snap.padOn}
+        />
+      ) : null}
+
+      <BootScreen gate={gate} progress={progress} label={boot} error={bootError} onIntroEnd={endIntro} onPress={pressBoot} />
+      <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen"} />
+
+      {snap.inv && snap.phase !== "title" ? (
+        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md border-2 border-[#7a1c1c] bg-[#120b0b] px-4 py-4 text-[#efe6d6]">
+            <p className="text-center font-display text-xs tracking-[0.42em]">INVENTAR</p>
+            <div className="mt-4 grid grid-cols-3 gap-3">
+              {snap.slots.map((item, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => eng?.pickSlot(index)}
+                  className={`grid aspect-square place-items-center border-2 ${index === snap.slot ? "border-[#f0d2a0]" : "border-[#5a2424]"} bg-black`}
+                >
+                  {item === "med" ? (
+                    <span className="grid h-14 w-10 place-items-center border border-[#d7cbb8] bg-[#1d3a28] font-display text-2xl font-bold text-[#f2f2f2]">+</span>
+                  ) : (
+                    <span className="font-display text-[10px] tracking-widest text-[#6a5c50]">LEER</span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="mt-4 border border-[#5a2424] px-3 py-3">
+              {snap.slots[snap.slot] === "med" ? (
+                <>
+                  <p className="font-display text-sm font-bold tracking-[0.22em] text-[#f0d2a0]">MEDIKIT</p>
+                  <p className="mt-2 text-sm leading-relaxed text-[#d7cbb8]">Verbandskasten. Gibt 30% Leben zurück. Danach ist er weg.</p>
+                  <button type="button" onClick={() => eng?.useItem()} className="mt-3 font-display text-xs font-bold tracking-[0.28em] text-[#f0d2a0]">
+                    ► BENUTZEN
+                  </button>
+                </>
+              ) : (
+                <p className="font-display text-xs tracking-[0.22em] text-[#8a7b6c]">Kein Gegenstand.</p>
+              )}
+            </div>
+            <p className="mt-3 text-center font-display text-[10px] tracking-[0.18em] text-[#b7aa96]">
+              {snap.padOn ? "LINKS RECHTS · A BENUTZEN · B ZU" : "A D WÄHLEN · ENTER BENUTZEN · I ZU"}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {snap.paused && snap.phase !== "title" ? (
+        <PauseMenu
+          onResume={() => engineRef.current?.resume()}
+          onRestart={() => engineRef.current?.restartRun()}
+          onMenu={() => engineRef.current?.quitToMenu()}
+          padOn={snap.padOn}
+        />
+      ) : null}
+
+      {snap.phase === "brief" ? (
+        <button
+          type="button"
+          onClick={() => eng?.advance()}
+          className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black px-8 text-center text-[#d7cbb8]"
+        >
+          <p className="max-w-md font-display text-sm leading-relaxed tracking-wide sm:text-base">
+            Marius kommt gerade von der Schicht. Sein Auto hat eine Macke. Aus der Haube kommt schwarzer Qualm.
+            So kommt er nicht nach Hause. Er muss zur nächsten Tankstelle laufen.
+          </p>
+          <p className="mt-8 font-display text-xs tracking-[0.35em] text-[#efe6d6]">WEITER</p>
+        </button>
+      ) : null}
+
+      {snap.phase === "death" || snap.phase === "fired" || snap.phase === "dawn" ? (
+        <End snap={snap} onAgain={() => armStart(snap.phase === "dawn")} onStop={() => eng?.toTitle()} />
+      ) : null}
+
+      {playing && snap.lock ? (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md border border-paper/70 bg-black px-4 py-5 text-center">
+            <p className="font-display text-xs tracking-[0.35em] text-amber">SCHLOSS</p>
+            <p className="mt-3 text-sm leading-relaxed text-[#d7cbb8]">Mond, Herz, Haus. Die richtige Folge. Sonst springt es zurück.</p>
+            <p className="mt-3 min-h-6 font-display text-sm tracking-widest text-paper">{snap.seal || "—"}</p>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {(
+                [
+                  ["mond", "MOND"],
+                  ["herz", "HERZ"],
+                  ["haus", "HAUS"],
+                ] as const
+              ).map(([mark, label]) => (
+                <button
+                  key={mark}
+                  type="button"
+                  onClick={() => eng?.pressSeal(mark)}
+                  className="h-14 touch-manipulation border border-paper/80 font-display text-sm font-bold tracking-widest text-paper"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-3 min-h-5 text-xs tracking-widest text-amber">{snap.lockHint}</p>
+            <button
+              type="button"
+              onClick={() => eng?.closeLock()}
+              className="mt-2 font-display text-xs tracking-[0.28em] text-[#b7aa96]"
+            >
+              ZURÜCK
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {playing && snap.load ? (
+        <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center bg-black px-6 text-center">
+          <p className="font-display text-sm font-bold tracking-[0.28em] text-[#efe6d6] sm:text-base">{snap.load}</p>
+          <div className="mt-5 h-3 w-56 border border-[#efe6d6]/70 bg-black sm:w-72">
+            <div className="h-full bg-[#8d2a2a]" style={{ width: `${Math.max(4, Math.round(snap.loadBar * 100))}%` }} />
+          </div>
+        </div>
+      ) : null}
+
+      {playing && snap.map ? (
+        <button
+          type="button"
+          onClick={() => eng?.toggleMap()}
+          className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#1a1814] p-3"
+        >
+          <img src={gameAsset("/images/bergheim-map.jpg")} alt="Karte von Bergheim" className="max-h-[88%] max-w-full object-contain" />
+          <p className="mt-2 font-display text-[10px] tracking-[0.28em] text-[#d7cbb8]">{snap.padOn ? "B ODER VIEW SCHLIESST" : "M ODER ESC SCHLIESST"}</p>
+        </button>
+      ) : null}
+
+      {playing && snap.qte > 0 ? (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/55 p-6">
+          <div className="w-72 border-2 border-blood bg-black px-4 py-4 text-center">
+            <p className="font-display text-sm font-bold tracking-widest text-blood">{snap.padOn ? "A GEDRÜCKT HALTEN" : "A SPAMMEN"}</p>
+            <div className="mt-3 h-4 border border-paper/40 bg-black">
+              <div className="h-full bg-blood" style={{ width: `${Math.round(snap.qteBar * 100)}%` }} />
+            </div>
+            <p className="mt-2 font-display text-[10px] tracking-widest text-muted">Wegkommen</p>
+          </div>
+        </div>
+      ) : null}
+
+      {playing && spoken && snap.popup ? (
+        <div className="absolute inset-0 z-50 flex items-center justify-center p-6">
+          <button
+            type="button"
+            onClick={() => eng?.advance()}
+            className="pointer-events-auto w-full max-w-xl border-2 border-amber bg-black px-6 py-6 text-center"
+          >
+            <p className="font-display text-xs font-bold tracking-[0.35em] text-amber">{spoken.speaker}</p>
+            <p className="mt-4 text-xl leading-relaxed text-paper">{spoken.text}</p>
+            <p className="mt-4 font-display text-[10px] tracking-widest text-muted">{snap.padOn ? "A ODER KLICK" : "Leertaste oder Klick"}</p>
+          </button>
+        </div>
+      ) : null}
+
+      {playing && spoken && !snap.popup ? (
+        <div className="absolute inset-x-0 bottom-16 z-50 flex justify-center px-4">
+          <button
+            type="button"
+            onClick={() => eng?.advance()}
+            className="pointer-events-auto w-full max-w-xl border-2 border-paper/80 bg-black px-5 py-4 text-center shadow-lg"
+          >
+            <p className="font-display text-xs font-bold tracking-[0.3em] text-amber">{spoken.speaker}</p>
+            <p className="mt-2 text-lg leading-relaxed text-paper">{spoken.text}</p>
+            <p className="mt-3 font-display text-[10px] tracking-widest text-muted">{snap.padOn ? "A ODER KLICK" : "Leertaste oder Klick"}</p>
+          </button>
+        </div>
+      ) : null}
+
+      {playing && snap.brief ? (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-6" onClick={() => eng?.advance()}>
+          <img src={gameAsset("/art/brief.jpg")} alt="Brief" className="max-h-[70%] max-w-md shadow-2xl" />
+        </div>
+      ) : null}
+
+      {playing && snap.look && !spoken ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-16 z-40 flex justify-center">
+          <p className="bg-black/80 px-4 py-2 font-display text-sm font-bold tracking-[0.28em] text-amber">
+            {snap.look === "Medikit" ? (snap.padOn ? "A · AUFHEBEN" : "E · AUFHEBEN") : snap.padOn ? "A · UNTERSUCHEN" : "E · UNTERSUCHEN"}
+          </p>
+        </div>
+      ) : null}
+
+      {playing ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 p-3">
+          <p className="bg-asphalt/75 px-3 py-2 font-display text-[10px] leading-relaxed tracking-widest text-muted sm:text-xs">
+            {snap.padOn
+              ? `${snap.padXbox ? "XBOX AKTIV" : "CONTROLLER AKTIV"} · LS LAUFEN UND DREHEN · RS GUCKEN · A AKTION · B ZU · X SCHUBSEN · Y HINTEN · RT LAUFEN · LT SCHLEICHEN · VIEW KARTE · RS-KLICK INVENTAR · MENU PAUSE`
+              : "W VOR · S ZURÜCK · A D DREHEN · MAUS GUCKEN · M KARTE · I INVENTAR · Q NACH HINTEN · E UNTERSUCHEN · SHIFT LAUFEN · STRG SCHLEICHEN · X SCHUBSEN"}
+          </p>
+          {snap.customer && snap.phase === "play" && !spoken ? (
+            <p className="font-display text-sm tracking-widest text-amber">
+              {snap.customer}
+              <span className="text-muted"> · {snap.role} · {euro(snap.basket)}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {snap.note ? <Note portrait={snap.portrait} onClose={() => eng?.closeNote()} /> : null}
+      </div>
+    </main>
+  );
+}
+
+const GAIT_LABEL = {
+  idle: "STEHEN",
+  sneak: "SCHLEICHEN",
+  walk: "GEHEN",
+  back: "ZURÜCK",
+  run: "SPRINT",
+  shove: "SCHUBSEN",
+} as const;
+
+function lifeColor(life: number) {
+  const p = Math.max(0, Math.min(100, life)) / 100;
+  const mix = (a: [number, number, number], b: [number, number, number], t: number) =>
+    a.map((v, i) => Math.round(v + (b[i] - v) * t)) as [number, number, number];
+  const green: [number, number, number] = [34, 204, 78];
+  const yellow: [number, number, number] = [232, 196, 48];
+  const red: [number, number, number] = [196, 42, 36];
+  const rgb = p >= 0.5 ? mix(yellow, green, (p - 0.5) / 0.5) : mix(red, yellow, p / 0.5);
+  return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+}
+
+function MobileControls({
+  engine,
+  active,
+  testMode,
+}: {
+  engine: NightEngine | null;
+  active: boolean;
+  testMode: boolean;
+}) {
+  const stickRef = useRef<HTMLDivElement>(null);
+  const pointerId = useRef<number | null>(null);
+  const [thumb, setThumb] = useState({ x: 0, y: 0 });
+
+  useEffect(() => () => {
+    engine?.setStick(0, 0);
+    engine?.setMobileRun(false);
+  }, [engine]);
+
+  const updateStick = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = stickRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const radius = rect.width * 0.34;
+    const dx = (event.clientX - rect.left - rect.width / 2) / radius;
+    const dy = (event.clientY - rect.top - rect.height / 2) / radius;
+    const length = Math.max(1, Math.hypot(dx, dy));
+    const x = dx / length;
+    const y = -dy / length;
+    engine?.setStick(x, y);
+    setThumb({ x: x * radius * 0.72, y: -y * radius * 0.72 });
+  };
+
+  const endStick = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerId.current !== event.pointerId) return;
+    pointerId.current = null;
+    engine?.setStick(0, 0);
+    setThumb({ x: 0, y: 0 });
+  };
+
+  const setRun = (event: ReactPointerEvent<HTMLButtonElement>, on: boolean) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (on) event.currentTarget.setPointerCapture(event.pointerId);
+    engine?.setMobileRun(on);
+  };
+
+  if (!active || !engine) return null;
+
+  return (
+    <div className="mobile-controls" aria-label="Touch-Steuerung">
+      <div className="mobile-controls__move">
+        <div
+          ref={stickRef}
+          className="mobile-controls__stick"
+          role="group"
+          aria-label="Bewegen und drehen"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            pointerId.current = event.pointerId;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            updateStick(event);
+          }}
+          onPointerMove={(event) => {
+            if (pointerId.current === event.pointerId) updateStick(event);
+          }}
+          onPointerUp={endStick}
+          onPointerCancel={endStick}
+        >
+          <span className="mobile-controls__stick-ring" />
+          <span
+            className="mobile-controls__thumb"
+            style={{ transform: `translate(calc(-50% + ${thumb.x}px), calc(-50% + ${thumb.y}px))` }}
+          />
+        </div>
+        <span className="mobile-controls__hint">LINKS BEWEGEN · RECHTS SCHAUEN</span>
+      </div>
+      <div className="mobile-controls__actions">
+        <button
+          type="button"
+          className="mobile-controls__button mobile-controls__button--run"
+          onPointerDown={(event) => setRun(event, true)}
+          onPointerUp={(event) => setRun(event, false)}
+          onPointerCancel={(event) => setRun(event, false)}
+          onLostPointerCapture={() => engine.setMobileRun(false)}
+          aria-label="Laufen"
+        >
+          LAUFEN
+        </button>
+        {!testMode ? (
+          <button type="button" className="mobile-controls__button" onClick={() => engine.context()}>
+            AKTION
+          </button>
+        ) : null}
+        <button type="button" className="mobile-controls__button" onClick={() => engine.togglePause()}>
+          PAUSE
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Life({ life }: { life: number }) {
+  const color = lifeColor(life);
+  const shown = Math.round(Math.max(0, Math.min(100, life)));
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <div className="h-2.5 w-28 border border-paper/40 bg-black/70">
+        <div className="h-full" style={{ width: `${shown}%`, background: color }} />
+      </div>
+      <span className="font-display text-xs font-bold tracking-widest tabular-nums" style={{ color }}>
+        {shown}%
+      </span>
+    </div>
+  );
+}
+
+function Act({
+  label,
+  hint,
+  disabled,
+  done,
+  useE,
+  onClick,
+}: {
+  label: string;
+  hint: string;
+  disabled: boolean;
+  done?: boolean;
+  useE?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`pointer-events-auto min-h-11 shrink-0 touch-manipulation border px-3 py-1 text-left font-display text-sm font-bold tracking-widest disabled:opacity-35 ${done ? "border-amber text-amber" : "border-line bg-counter text-paper"}`}
+    >
+      {label}
+      <span className="mt-0.5 block text-[10px] font-normal tracking-widest text-muted">
+        {useE ? `E · ${hint}` : hint}
+      </span>
+    </button>
+  );
+}
+
+function Strikes({ n }: { n: number }) {
+  return (
+    <p className="font-display text-sm tracking-widest text-blood" aria-label={`${n} von 2 Beschwerden`}>
+      {"●".repeat(n)}
+      {"○".repeat(Math.max(0, 2 - n))}
+    </p>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex size-11 touch-manipulation items-center justify-center border border-line bg-counter text-paper [&_svg]:size-5"
+    >
+      {children}
+    </button>
+  );
+}
+
+function End({ snap, onAgain, onStop }: { snap: Snapshot; onAgain: () => void; onStop: () => void }) {
+  const dawn = snap.phase === "dawn";
+  const fired = snap.phase === "fired";
+  const dead = snap.phase === "death";
+  if (dead) {
+    return (
+      <section className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black px-6 text-center">
+        <p className="font-display text-sm font-bold tracking-[0.4em] text-blood">GAME OVER</p>
+        <h2 className="mt-3 font-display text-4xl font-bold tracking-widest text-paper">Marius ist tot.</h2>
+        <p className="mt-4 max-w-md text-base text-[#d7cbb8]">Bei 0% ist Schluss. Die Straße hat ihn geholt.</p>
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <button
+            type="button"
+            onClick={onAgain}
+            className="h-12 bg-amber px-6 font-display text-lg font-bold tracking-widest text-amber-ink"
+          >
+            Neu starten
+          </button>
+          <button
+            type="button"
+            onClick={onStop}
+            className="h-12 border border-line bg-counter px-6 font-display text-lg tracking-widest text-paper"
+          >
+            Menü
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="absolute inset-x-0 bottom-0 z-30 flex flex-col gap-3 bg-gradient-to-t from-asphalt via-asphalt/92 to-transparent p-4 pb-[max(2.25rem,env(safe-area-inset-bottom))] sm:p-8">
+      <p className="font-display text-sm font-bold tracking-widest text-blood">
+        {dawn ? "MORGEN GRAUT" : fired ? "ZWEITE BESCHWERDE" : "SCHICHTENDE"}
+      </p>
+      <h2 className="font-display text-4xl font-bold tracking-widest">
+        {dawn ? "Er ist noch da." : fired ? "Marius ist raus." : snap.customer}
+      </h2>
+      <p className="max-w-xl text-lg leading-relaxed">
+        {dawn
+          ? "Marius dreht den Schlüssel. Auf dem Konto ist immer noch nichts. Aber er atmet, und die Röhre auch."
+          : fired
+            ? `Zwei Beschwerden, noch vor dem Morgengrauen. Nacht ${snap.night}, in der Lade ${euro(snap.cash)}. Freakware hat ihn schon. Die Tankstelle nicht mehr.`
+            : snap.line?.text}
+      </p>
+      {dawn ? (
+        <p className="text-base text-muted">
+          Kasse {euro(snap.cash)}. Die anderen waren nur nass, müde oder seltsam.
+        </p>
+      ) : null}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <button
+          type="button"
+          data-testid={dawn ? "next-night" : "retry"}
+          onClick={onAgain}
+          className="h-14 w-full touch-manipulation bg-amber px-6 font-display text-lg font-bold tracking-widest text-amber-ink sm:h-12 sm:w-auto"
+        >
+          {dawn ? "Nächste Nacht" : "Nochmal"}
+        </button>
+        <button
+          type="button"
+          onClick={onStop}
+          className="h-14 w-full touch-manipulation border border-line bg-counter px-6 font-display text-lg tracking-widest sm:h-12 sm:w-auto"
+        >
+          Band aus
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Note({ onClose, portrait }: { onClose: () => void; portrait: string | null }) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-asphalt/75 p-4 sm:items-center">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="note-title"
+        className="max-h-[85vh] w-full max-w-lg overflow-y-auto border border-line bg-counter px-5 py-5"
+      >
+        <p className="font-display text-sm tracking-widest text-muted">In der Tasche. Kalte Finger.</p>
+        <h2 id="note-title" className="mt-1 font-display text-3xl font-bold tracking-widest">
+          Nach Hause
+        </h2>
+        {portrait ? <img src={portrait} alt="" className="mt-4 h-36 w-full object-cover object-top" /> : null}
+        <div className="mt-4 flex flex-col gap-3 text-base leading-relaxed">
+          <p>Freakware-Schicht ist aus. Marius will zu seiner Frau. Winternacht, und das Auto hat eine Macke.</p>
+          <p>Die Tankstelle hat noch Licht. Er geht hin, weil der Wagen sonst liegen bleibt.</p>
+          <p className="text-muted">Sie hat geschrieben: Komm heim. Der Tee steht.</p>
+        </div>
+        <button
+          type="button"
+          data-testid="note-close"
+          onClick={onClose}
+          className="mt-5 h-12 w-full bg-amber font-display text-lg font-bold tracking-widest text-amber-ink"
+        >
+          Gelesen
+        </button>
+      </div>
+    </div>
+  );
+}
+
+declare global {
+  interface Window {
+    __controlsTest?: {
+      getYaw: () => number;
+      getSpeed: () => number;
+      setKeys: (codes: string[]) => void;
+    };
+  }
+}

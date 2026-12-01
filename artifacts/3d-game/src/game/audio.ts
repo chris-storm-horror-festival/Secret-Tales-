@@ -1,0 +1,720 @@
+import { gameAsset } from "@/game/assets";
+
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+let sfx: GainNode | null = null;
+let started = false;
+let muted = false;
+let bound = false;
+
+let musicLevel = 1;
+let sfxLevel = 1;
+
+function loadLevels() {
+  if (typeof window === "undefined") return;
+  try {
+    const music = Number(localStorage.getItem("bergheim-music"));
+    const effects = Number(localStorage.getItem("bergheim-sfx"));
+    if (Number.isFinite(music)) musicLevel = Math.min(1, Math.max(0, music));
+    if (Number.isFinite(effects)) sfxLevel = Math.min(1, Math.max(0, effects));
+  } catch {
+    // Private mode can block storage. Defaults still play.
+  }
+}
+
+function ensure(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  if (!ctx) {
+    loadLevels();
+    ctx = new AudioContext({ latencyHint: "interactive" });
+    master = ctx.createGain();
+    sfx = ctx.createGain();
+    master.gain.value = 0.9;
+    sfx.gain.value = sfxLevel;
+    sfx.connect(master);
+    master.connect(ctx.destination);
+    const audio = ctx;
+    steps = [3, 4, 6, 7].map((step) => crunchBuffer(audio, step));
+  }
+  if (!bound) {
+    bound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && ctx?.state === "suspended") {
+        void ctx.resume();
+      }
+    });
+  }
+  return ctx;
+}
+
+function crunchBuffer(audio: AudioContext, step: number) {
+  const frames = Math.floor(audio.sampleRate * 0.11);
+  const buffer = audio.createBuffer(1, frames, audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  let hold = 0;
+  for (let i = 0; i < frames; i++) {
+    if (i % step === 0) hold = Math.random() * 2 - 1;
+    const env = Math.exp(-i / (frames * 0.22));
+    data[i] = hold * env * (0.65 + 0.35 * Math.sin(i * 0.37));
+  }
+  return buffer;
+}
+
+function noiseBuffer(audio: AudioContext, seconds: number, step: number) {
+  const frames = Math.floor(audio.sampleRate * seconds);
+  const buffer = audio.createBuffer(1, frames, audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  let hold = 0;
+  for (let i = 0; i < frames; i++) {
+    if (i % step === 0) hold = Math.random() * 2 - 1;
+    data[i] = hold;
+  }
+  return buffer;
+}
+
+function startBed() {
+  const audio = ensure();
+  if (!audio || !master || started) return;
+  started = true;
+
+  const windSrc = audio.createBufferSource();
+  windSrc.buffer = noiseBuffer(audio, 2.4, 5);
+  windSrc.loop = true;
+  const windFilter = audio.createBiquadFilter();
+  windFilter.type = "bandpass";
+  windFilter.frequency.value = 520;
+  windFilter.Q.value = 0.7;
+  const windGain = audio.createGain();
+  windGain.gain.value = 0;
+  windSrc.connect(windFilter);
+  windFilter.connect(windGain);
+  windGain.connect(master);
+  windSrc.start();
+  windGain.gain.setTargetAtTime(0, audio.currentTime, 0.2);
+  holdBed(windGain, 0.006);
+
+  const gust = audio.createOscillator();
+  const gustGain = audio.createGain();
+  gust.type = "sine";
+  gust.frequency.value = 0.09;
+  gustGain.gain.value = 180;
+  gust.connect(gustGain);
+  gustGain.connect(windFilter.frequency);
+  gust.start();
+
+  const snowSrc = audio.createBufferSource();
+  snowSrc.buffer = noiseBuffer(audio, 1.7, 11);
+  snowSrc.loop = true;
+  const snowFilter = audio.createBiquadFilter();
+  snowFilter.type = "highpass";
+  snowFilter.frequency.value = 1400;
+  const snowGain = audio.createGain();
+  snowGain.gain.value = 0;
+  snowSrc.connect(snowFilter);
+  snowFilter.connect(snowGain);
+  snowGain.connect(master);
+  snowSrc.start();
+  snowGain.gain.setTargetAtTime(0, audio.currentTime, 0.2);
+  holdBed(snowGain, 0.008);
+
+  const rumble = audio.createOscillator();
+  const rumble2 = audio.createOscillator();
+  const rumbleGain = audio.createGain();
+  rumble.type = "sine";
+  rumble2.type = "triangle";
+  rumble.frequency.value = 46;
+  rumble2.frequency.value = 47.4;
+  rumbleGain.gain.value = 0;
+  rumble.connect(rumbleGain);
+  rumble2.connect(rumbleGain);
+  rumbleGain.connect(master);
+  rumble.start();
+  rumble2.start();
+  rumbleGain.gain.setTargetAtTime(0, audio.currentTime, 0.2);
+  holdBed(rumbleGain, 0.004);
+
+  steps = [3, 4, 6, 7].map((step) => crunchBuffer(audio, step));
+  void startWind(audio);
+}
+
+let steps: AudioBuffer[] = [];
+let stepClock = 0;
+let stepPick = 0;
+let windReady = false;
+const beds: { gain: GainNode; base: number }[] = [];
+let ambienceOn = false;
+
+function holdBed(gain: GainNode, base: number) {
+  beds.push({ gain, base });
+  const audio = ctx;
+  if (!audio) return;
+  gain.gain.setTargetAtTime(ambienceOn && !muted ? base : 0, audio.currentTime, 0.5);
+}
+
+export function setAmbience(active: boolean) {
+  ambienceOn = active;
+  const audio = ctx;
+  if (!audio) return;
+  for (const bed of beds) bed.gain.gain.setTargetAtTime(active && !muted ? bed.base : 0, audio.currentTime, 0.4);
+}
+
+async function startWind(audio: AudioContext) {
+  if (windReady || !master) return;
+  windReady = true;
+  const files = ["/audio/wind-2.mp3", "/audio/wind-1.mp3", "/audio/wind-3.mp3"].map(gameAsset);
+  const gains = [0.07, 0.028, 0.018];
+  for (let i = 0; i < files.length; i++) {
+    try {
+      const res = await fetch(files[i]);
+      if (!res.ok) continue;
+      const buffer = await audio.decodeAudioData(await res.arrayBuffer());
+      const src = audio.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const gain = audio.createGain();
+      gain.gain.value = 0;
+      src.connect(gain);
+      gain.connect(master);
+      src.start();
+      holdBed(gain, gains[i]);
+    } catch {
+      // A missing wind loop must not stop the rest of the bed.
+    }
+  }
+}
+
+export function stepFeet(gait: string, dt: number) {
+  if (gait === "idle" || gait === "shove") {
+    stepClock = Math.min(stepClock, 0.12);
+    return;
+  }
+  const audio = ensure();
+  if (!audio || !sfx || muted || steps.length === 0) return;
+  const interval = gait === "run" ? 0.32 : gait === "sneak" ? 0.58 : gait === "back" ? 0.5 : 0.44;
+  stepClock += dt;
+  if (stepClock < interval) return;
+  stepClock = 0;
+  const src = audio.createBufferSource();
+  src.buffer = steps[stepPick % steps.length];
+  stepPick += 1;
+  src.playbackRate.value = (gait === "run" ? 1.18 : gait === "sneak" ? 0.74 : 0.92) + Math.random() * 0.08;
+  const filter = audio.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = gait === "run" ? 2800 : 2200;
+  const gain = audio.createGain();
+  gain.gain.value = gait === "sneak" ? 0.16 : gait === "run" ? 0.34 : 0.24;
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(sfx);
+  src.start();
+  src.onended = () => {
+    src.disconnect();
+    filter.disconnect();
+    gain.disconnect();
+  };
+}
+
+export function unlockAudio() {
+  try {
+    const audio = ensure();
+    if (!audio) return;
+    if (audio.state === "suspended") void audio.resume().catch(() => {});
+    startBed();
+    void preloadSfx();
+    void startMusic();
+  } catch {
+    // Ignore. A blocked AudioContext must not stop the shift.
+  }
+}
+
+let watchingPad = false;
+
+export function followPadAudio() {
+  if (watchingPad) return;
+  watchingPad = true;
+  const tick = () => {
+    const pads = navigator.getGamepads?.();
+    let down = false;
+    if (pads) {
+      for (const pad of pads) {
+        if (pad?.connected && pad.buttons.some((button) => button.pressed || button.value > 0.4)) down = true;
+      }
+    }
+    if (down) {
+      const audio = ensure();
+      if (audio?.state === "suspended") {
+        void audio.resume().then(() => {
+          if (audio.state === "running") unlockAudio();
+        }).catch(() => {});
+      } else unlockAudio();
+    }
+    if (!ctx || ctx.state !== "running") requestAnimationFrame(tick);
+    else watchingPad = false;
+  };
+  requestAnimationFrame(tick);
+}
+
+export function setMuted(next: boolean) {
+  muted = next;
+  const audio = ctx;
+  if (!audio || !master) return;
+  master.gain.setTargetAtTime(next ? 0 : 0.9, audio.currentTime, 0.04);
+  if (next) stopMusic();
+  else if (musicReady) void (musicBoss ? playTrack(BOSS, true, ++musicGen) : nextRandom());
+}
+
+export function isMuted() {
+  return muted;
+}
+
+const TITLE_STING = `${gameAsset("/audio/title-sound.mp3")}?v=3`;
+let titleBuf: AudioBuffer | null = null;
+let stingHold = false;
+
+export function preloadTitleSting() {
+  const audio = ensure();
+  if (!audio || titleBuf) return;
+  void fetch(TITLE_STING)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((raw) => (raw ? audio.decodeAudioData(raw) : null))
+    .then((buf) => {
+      if (buf) titleBuf = buf;
+    })
+    .catch(() => {});
+}
+
+export function playTitleSting(): Promise<void> {
+  const audio = ensure();
+  if (!audio || !master || muted) return Promise.resolve();
+  void audio.resume().catch(() => {});
+  stingHold = true;
+  musicGen += 1;
+  stopMusic();
+  musicReady = false;
+  const run = (buf: AudioBuffer) =>
+    new Promise<void>((resolve) => {
+      const src = audio.createBufferSource();
+      const gain = audio.createGain();
+      gain.gain.value = 1.4;
+      src.buffer = buf;
+      src.connect(gain);
+      gain.connect(master!);
+      src.onended = () => {
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch {
+          // Already torn down.
+        }
+        resolve();
+      };
+      try {
+        src.start();
+      } catch {
+        resolve();
+      }
+    });
+  if (titleBuf) return run(titleBuf);
+  return fetch(TITLE_STING)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((raw) => (raw ? audio.decodeAudioData(raw) : null))
+    .then((buf) => {
+      if (!buf) return;
+      titleBuf = buf;
+      return run(buf);
+    })
+    .catch(() => undefined);
+}
+
+export function endTitleSting() {
+  stingHold = false;
+}
+
+export function playBootTone(kind: "mark" | "title") {
+  const audio = ensure();
+  if (!audio || !master || muted) return;
+  if (audio.state === "suspended") return;
+  const bus = master;
+  const now = audio.currentTime;
+  const notes = kind === "mark" ? [220, 277, 370] : [130, 196, 262];
+  notes.forEach((freq, index) => {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = kind === "mark" ? "triangle" : "sine";
+    osc.frequency.value = freq;
+    const start = now + index * 0.11;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.07, start + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
+    osc.connect(gain);
+    gain.connect(bus);
+    osc.start(start);
+    osc.stop(start + 0.9);
+  });
+}
+
+type PartialTone = {
+  freq: number;
+  dur: number;
+  type?: OscillatorType;
+  gain?: number;
+  delay?: number;
+};
+
+function tone(partials: PartialTone[]) {
+  const audio = ensure();
+  if (!audio || !sfx || muted) return;
+  const now = audio.currentTime;
+  for (const p of partials) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = p.type ?? "sine";
+    osc.frequency.value = p.freq;
+    const t = now + (p.delay ?? 0);
+    const peak = p.gain ?? 0.06;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + p.dur);
+    osc.connect(gain);
+    gain.connect(sfx);
+    osc.start(t);
+    osc.stop(t + p.dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+  }
+}
+
+export function playChime() {
+  tone([
+    { freq: 784, dur: 0.18, gain: 0.045 },
+    { freq: 1174, dur: 0.26, gain: 0.035, delay: 0.1 },
+  ]);
+}
+
+export function playStamp() {
+  tone([
+    { freq: 180, dur: 0.08, type: "square", gain: 0.03 },
+    { freq: 420, dur: 0.05, type: "triangle", gain: 0.04, delay: 0.01 },
+  ]);
+}
+
+export function playRegister() {
+  tone([
+    { freq: 1568, dur: 0.09, gain: 0.04 },
+    { freq: 2093, dur: 0.14, gain: 0.03, delay: 0.06 },
+    { freq: 120, dur: 0.12, type: "triangle", gain: 0.04 },
+  ]);
+}
+
+export function playThunk() {
+  tone([
+    { freq: 90, dur: 0.16, type: "sawtooth", gain: 0.03 },
+    { freq: 140, dur: 0.1, type: "triangle", gain: 0.03, delay: 0.02 },
+  ]);
+}
+
+export function playDread() {
+  tone([
+    { freq: 55, dur: 1.4, type: "sawtooth", gain: 0.04 },
+    { freq: 82, dur: 1.2, type: "triangle", gain: 0.03, delay: 0.05 },
+    { freq: 41, dur: 1.6, type: "sine", gain: 0.05, delay: 0.1 },
+  ]);
+}
+
+const CLIPS = {
+  menuOpen: gameAsset("/audio/sfx/menu-open.wav"),
+  menuClose: gameAsset("/audio/sfx/menu-close.wav"),
+  menuClick: gameAsset("/audio/sfx/menu-click.wav"),
+  pickup: gameAsset("/audio/sfx/pickup.wav"),
+  wrong: gameAsset("/audio/sfx/wrong.wav"),
+  solved: gameAsset("/audio/sfx/solved.wav"),
+  phone: gameAsset("/audio/sfx/phone.wav"),
+  impact: gameAsset("/audio/sfx/impact.wav"),
+  blood: gameAsset("/audio/sfx/blood.wav"),
+  blood2: gameAsset("/audio/sfx/blood2.wav"),
+  door: gameAsset("/audio/sfx/door-open.wav"),
+  slam: gameAsset("/audio/sfx/door-slam.wav"),
+  key: gameAsset("/audio/sfx/door-key.wav"),
+  breath: gameAsset("/audio/sfx/demon-breath.wav"),
+} as const;
+
+export type ClipName = keyof typeof CLIPS;
+
+const MENU: Partial<Record<ClipName, { offset: number; dur: number; gain: number }>> = {
+  menuClick: { offset: 0.22, dur: 0.52, gain: 2.35 },
+  menuOpen: { offset: 0.08, dur: 0.52, gain: 3.15 },
+  menuClose: { offset: 0.4, dur: 0.58, gain: 2.55 },
+};
+
+const clipCache = new Map<string, AudioBuffer>();
+let breathSrc: AudioBufferSourceNode | null = null;
+let breathGain: GainNode | null = null;
+let breathWant = 0;
+let breathBusy = false;
+
+function stopBreath() {
+  breathWant = 0;
+  const src = breathSrc;
+  const gain = breathGain;
+  breathSrc = null;
+  breathGain = null;
+  if (gain) {
+    try {
+      gain.gain.cancelScheduledValues(0);
+      gain.gain.value = 0;
+    } catch {
+      // The node can already be closed.
+    }
+  }
+  if (src) {
+    try {
+      src.stop();
+    } catch {
+      // Already stopped.
+    }
+    try {
+      src.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+  }
+}
+
+export function musicLevelNow() {
+  return musicLevel;
+}
+
+export function sfxLevelNow() {
+  return sfxLevel;
+}
+
+export function setMusicLevel(value: number) {
+  musicLevel = Math.min(1, Math.max(0, value));
+  try {
+    localStorage.setItem("bergheim-music", String(musicLevel));
+  } catch {
+    // Ignore storage failures.
+  }
+  applyMusicGain();
+}
+
+export function setSfxLevel(value: number) {
+  sfxLevel = Math.min(1, Math.max(0, value));
+  try {
+    localStorage.setItem("bergheim-sfx", String(sfxLevel));
+  } catch {
+    // Ignore storage failures.
+  }
+  if (sfx) sfx.gain.value = sfxLevel;
+}
+
+function applyMusicGain() {
+  if (!musicGain) return;
+  musicGain.gain.value = (musicBoss ? 1.85 : 1.15) * musicLevel;
+}
+
+export function playClip(name: ClipName, peak = 0.72) {
+  const audio = ensure();
+  if (!audio || !sfx || muted) return;
+  if (audio.state === "suspended") void audio.resume().catch(() => {});
+  const url = CLIPS[name];
+  const now = audio.currentTime;
+  const play = (buf: AudioBuffer) => {
+    if (!sfx || muted) return;
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    const gain = audio.createGain();
+    const spec = MENU[name];
+    const usable = Boolean(spec && buf.duration > spec.offset + 0.2);
+    const loud = usable && spec ? spec.gain : spec ? 1.15 : peak;
+    gain.gain.setValueAtTime(loud, now);
+    if (usable && spec) {
+      gain.gain.setValueAtTime(loud, now + Math.max(0, spec.dur - 0.05));
+      gain.gain.linearRampToValueAtTime(0.0001, now + spec.dur);
+    }
+    src.connect(gain);
+    gain.connect(sfx);
+    if (usable && menuVoice) {
+      try { menuVoice.stop(); } catch { /* already stopped */ }
+    }
+    if (usable && spec) src.start(now, spec.offset, spec.dur);
+    else src.start(now);
+    if (usable) menuVoice = src;
+    src.onended = () => {
+      if (menuVoice === src) menuVoice = null;
+      src.disconnect();
+      gain.disconnect();
+    };
+  };
+  const hit = clipCache.get(url);
+  if (hit) {
+    play(hit);
+    return;
+  }
+  play(uiClick(audio));
+  void loadClip(audio, url);
+}
+
+let menuVoice: AudioBufferSourceNode | null = null;
+
+function uiClick(audio: AudioContext) {
+  if (clickBuf) return clickBuf;
+  const frames = Math.floor(audio.sampleRate * 0.045);
+  const buffer = audio.createBuffer(1, frames, audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < frames; i++) {
+    const env = Math.exp(-i / (frames * 0.18));
+    data[i] = (Math.random() * 2 - 1) * env * 0.85;
+  }
+  clickBuf = buffer;
+  return buffer;
+}
+
+let clickBuf: AudioBuffer | null = null;
+
+export function preloadSfx() {
+  const audio = ensure();
+  if (!audio) return;
+  for (const url of Object.values(CLIPS)) void loadClip(audio, url);
+}
+
+async function loadClip(audio: AudioContext, url: string) {
+  const hit = clipCache.get(url);
+  if (hit) return hit;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = await audio.decodeAudioData(await res.arrayBuffer());
+    clipCache.set(url, buf);
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+export function setMonsterBreath(amount: number) {
+  const audio = ensure();
+  if (!audio || !sfx) return;
+  const loud = muted ? 0 : Math.min(1, Math.max(0, amount));
+  breathWant = loud;
+  if (loud <= 0.02) {
+    stopBreath();
+    return;
+  }
+  if (breathSrc && breathGain) {
+    breathGain.gain.setTargetAtTime(loud * 0.5, audio.currentTime, 0.06);
+    return;
+  }
+  if (breathBusy) return;
+  breathBusy = true;
+  void loadClip(audio, CLIPS.breath).then((buf) => {
+    breathBusy = false;
+    if (!buf || breathSrc || !sfx || muted || breathWant <= 0.02) return;
+    breathGain = audio.createGain();
+    breathGain.gain.value = 0.0001;
+    breathGain.connect(sfx);
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(breathGain);
+    src.start();
+    breathSrc = src;
+    breathGain.gain.setTargetAtTime(breathWant * 0.5, audio.currentTime, 0.08);
+  });
+}
+
+const TRACKS = [1, 2, 3, 4, 5, 6].map((track) => gameAsset(`/audio/music/${track}.mp3`));
+const BOSS = gameAsset("/audio/music/boss.mp3");
+let musicGain: GainNode | null = null;
+let musicSrc: AudioBufferSourceNode | null = null;
+let musicBoss = false;
+let musicReady = false;
+let musicGen = 0;
+const musicCache = new Map<string, AudioBuffer>();
+
+async function loadTrack(audio: AudioContext, url: string): Promise<AudioBuffer | null> {
+  const hit = musicCache.get(url);
+  if (hit) return hit;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = await audio.decodeAudioData(await res.arrayBuffer());
+    musicCache.set(url, buf);
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+function stopMusic() {
+  if (musicSrc) {
+    try { musicSrc.stop(); } catch { /* already stopped */ }
+    musicSrc.disconnect();
+    musicSrc = null;
+  }
+}
+
+async function playTrack(url: string, loop: boolean, gen: number) {
+  const audio = ensure();
+  if (!audio || !master || muted) return;
+  if (!musicGain) {
+    musicGain = audio.createGain();
+    musicGain.gain.value = 1.15 * musicLevel;
+    musicGain.connect(master);
+  }
+  const buf = await loadTrack(audio, url);
+  if (gen !== musicGen || !buf || muted || stingHold || loop !== musicBoss) return;
+  stopMusic();
+  const src = audio.createBufferSource();
+  src.buffer = buf;
+  src.loop = loop;
+  src.connect(musicGain);
+  src.start();
+  musicSrc = src;
+  if (!loop) {
+    src.onended = () => {
+      if (musicSrc === src && !musicBoss) void nextRandom();
+    };
+  }
+}
+
+async function nextRandom(gen?: number) {
+  if (stingHold || musicBoss || muted) return;
+  const ticket = gen ?? ++musicGen;
+  if (ticket !== musicGen) return;
+  const url = TRACKS[Math.floor(Math.random() * TRACKS.length)];
+  await playTrack(url, false, ticket);
+}
+
+export async function startMusic() {
+  if (stingHold) return;
+  musicReady = true;
+  musicBoss = false;
+  if (musicSrc) return;
+  const gen = ++musicGen;
+  await nextRandom(gen);
+  if (!musicSrc && !musicBoss) {
+    musicReady = false;
+    await nextRandom();
+  }
+}
+
+export function bossOn() {
+  return musicBoss;
+}
+
+export function setBossMusic(on: boolean) {
+  if (on === musicBoss) {
+    if (on && musicReady && !musicSrc) void playTrack(BOSS, true, ++musicGen);
+    return;
+  }
+  musicBoss = on;
+  const gen = ++musicGen;
+  applyMusicGain();
+  stopMusic();
+  if (!musicReady) return;
+  if (on) void playTrack(BOSS, true, gen);
+  else void nextRandom(gen);
+}
