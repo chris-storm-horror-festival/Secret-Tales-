@@ -105,7 +105,9 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
       }
     };
     const onDisconnected = () => {
-      raf = window.requestAnimationFrame(tick);
+      previous = { left: false, right: false, up: false, down: false, a: false, b: false };
+      gamepadDetectedRef.current = false;
+      setGamepadDetected(false);
     };
     window.addEventListener("gamepadconnected", onConnected);
     window.addEventListener("gamepaddisconnected", onDisconnected);
