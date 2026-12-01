@@ -29,7 +29,7 @@ export type MapPack = {
   walkables: THREE.Object3D[];
   areas: Record<AreaId, THREE.Object3D[]>;
   anchors: Anchors;
-  spawn: { x: number; z: number; yaw: number };
+  spawn: { x: number; y?: number; z: number; yaw: number };
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   roof: { minX: number; maxX: number; minZ: number; maxZ: number; y: number } | null;
 };
