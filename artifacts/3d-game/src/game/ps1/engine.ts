@@ -25,10 +25,16 @@ export type GfxLevel = "low" | "mid" | "high";
 
 const GFX_KEY = "bergheim-gfx";
 const GFX = {
-  low: { w: 320, h: 240, fog: 18, far: 36, rain: 420 },
+  low: { w: 320, h: 240, fog: 14, far: 30, rain: 120 },
   mid: { w: 480, h: 360, fog: 24, far: 46, rain: 560 },
   high: { w: 640, h: 480, fog: 28, far: 58, rain: 700 },
 } as const;
+function isXboxGamepad(pad: Gamepad | null) {
+  if (!pad) return false;
+  const id = (pad.id ?? "").toLowerCase();
+  return /xbox|xinput|045e|microsoft/.test(id) || (/xbox/i.test(navigator.userAgent) && pad.mapping === "standard");
+}
+
 const gfxWatch = new Set<(level: GfxLevel) => void>();
 
 export function gfxLevel(): GfxLevel {
@@ -324,6 +330,7 @@ export class NightEngine {
   private padDown = Array.from({ length: 16 }, () => false);
   private padOn = false;
   private padXbox = false;
+  private padIndex = -1;
   private padSeq = 0;
   private padEdge = "";
   private padStick = { u: false, d: false, l: false, r: false };
@@ -492,6 +499,9 @@ export class NightEngine {
   private onMove: (e: PointerEvent) => void;
   private onMouse: (e: MouseEvent) => void;
   private onUp: () => void;
+  private onPadConnected: (event: GamepadEvent) => void;
+  private onPadDisconnected: (event: GamepadEvent) => void;
+  private performanceLocked = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -500,7 +510,12 @@ export class NightEngine {
   ) {
     this.canvas = canvas;
     this.testMode = options.testMode ?? false;
-    this.reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+    this.performanceLocked =
+      /Xbox/i.test(navigator.userAgent) ||
+      (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) ||
+      memory <= 4;
+    this.reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches || this.performanceLocked;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
@@ -756,6 +771,23 @@ export class NightEngine {
     this.onUp = () => {
       this.dragging = false;
     };
+    this.onPadConnected = (event) => {
+      this.padIndex = event.gamepad.index;
+      this.padOn = true;
+      this.padXbox = isXboxGamepad(event.gamepad);
+      this.padDown.fill(false);
+      this.padStick = { u: false, d: false, l: false, r: false };
+      this.emit();
+    };
+    this.onPadDisconnected = (event) => {
+      if (this.padIndex !== event.gamepad.index) return;
+      this.padIndex = -1;
+      this.padOn = false;
+      this.padXbox = false;
+      this.padDown.fill(false);
+      this.padStick = { u: false, d: false, l: false, r: false };
+      this.emit();
+    };
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
@@ -764,6 +796,8 @@ export class NightEngine {
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
     window.addEventListener("mousemove", this.onMouse);
+    window.addEventListener("gamepadconnected", this.onPadConnected);
+    window.addEventListener("gamepaddisconnected", this.onPadDisconnected);
 
     this.probe = {
       getYaw: () => this.heading,
@@ -814,11 +848,11 @@ export class NightEngine {
       },
     };
     this.resize();
-    this.applyGfx(gfxLevel());
-    this.setReach(this.testMode ? 90 : DRAW_REACH[drawLevel()]);
+    this.applyGfx(this.performanceLocked ? "low" : gfxLevel());
+    this.setReach(this.performanceLocked ? 18 : this.testMode ? 90 : DRAW_REACH[drawLevel()]);
     this.unGfx = () => {};
-    const watch = (level: GfxLevel) => this.applyGfx(level);
-    const draw = (meters: number) => this.setReach(meters);
+    const watch = (level: GfxLevel) => this.applyGfx(this.performanceLocked ? "low" : level);
+    const draw = (meters: number) => this.setReach(this.performanceLocked ? 18 : meters);
     gfxWatch.add(watch);
     drawWatch.add(draw);
     this.unGfx = () => {
@@ -1998,6 +2032,8 @@ export class NightEngine {
     window.removeEventListener("pointermove", this.onMove);
     window.removeEventListener("pointerup", this.onUp);
     window.removeEventListener("mousemove", this.onMouse);
+    window.removeEventListener("gamepadconnected", this.onPadConnected);
+    window.removeEventListener("gamepaddisconnected", this.onPadDisconnected);
     this.renderer.dispose();
     disposePs1();
     this.rain.geometry.dispose();
@@ -2518,21 +2554,26 @@ export class NightEngine {
   }
 
   private pollPad(dt: number) {
-    const pads = navigator.getGamepads?.();
-    let pad: Gamepad | null = null;
-    if (pads) {
-      for (const item of pads) {
-        if (item?.connected) {
-          pad = item;
-          break;
-        }
-      }
+    let connected: Gamepad[] = [];
+    try {
+      const pads = navigator.getGamepads?.();
+      connected = pads ? Array.from(pads).filter((item): item is Gamepad => Boolean(item?.connected)) : [];
+    } catch {
+      connected = [];
     }
-    const id = (pad?.id ?? "").toLowerCase();
-    const xbox = Boolean(pad) && (/xbox|xinput|045e|microsoft/.test(id) || (pad?.mapping === "standard" && !/054c|dualshock|dualsense|playstation/.test(id)));
-    if (Boolean(pad) !== this.padOn || xbox !== this.padXbox) {
+    const pad =
+      connected.find((item) => item.index === this.padIndex) ??
+      connected.find((item) => isXboxGamepad(item)) ??
+      connected.find((item) => item.mapping === "standard") ??
+      connected[0] ??
+      null;
+    const xbox = isXboxGamepad(pad);
+    if (Boolean(pad) !== this.padOn || xbox !== this.padXbox || (pad?.index ?? -1) !== this.padIndex) {
       this.padOn = Boolean(pad);
       this.padXbox = xbox;
+      this.padIndex = pad?.index ?? -1;
+      this.padDown.fill(false);
+      this.padStick = { u: false, d: false, l: false, r: false };
       this.emit();
     }
     this.padTurn = 0;
@@ -2951,7 +2992,7 @@ export class NightEngine {
   }
 
   private setReach(meters: number) {
-    this.reach = meters;
+    this.reach = this.performanceLocked ? Math.min(meters, 18) : meters;
     this.fog.far = Math.max(12, meters - 4);
     this.camera.far = meters + 12;
     this.camera.updateProjectionMatrix();
@@ -2959,8 +3000,9 @@ export class NightEngine {
   }
 
   private applyGfx(level: GfxLevel) {
-    this.gfx = level;
-    const preset = GFX[level];
+    const effectiveLevel = this.performanceLocked ? "low" : level;
+    this.gfx = effectiveLevel;
+    const preset = GFX[effectiveLevel];
     this.viewW = preset.w;
     this.viewH = preset.h;
     this.rainLive = preset.rain;

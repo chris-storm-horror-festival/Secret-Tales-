@@ -7,18 +7,31 @@ let started = false;
 let muted = false;
 let bound = false;
 
-let musicLevel = 1;
-let sfxLevel = 1;
+let musicLevel = 0.8;
+let sfxLevel = 0.8;
 
 function loadLevels() {
   if (typeof window === "undefined") return;
   try {
-    const music = Number(localStorage.getItem("bergheim-music"));
-    const effects = Number(localStorage.getItem("bergheim-sfx"));
-    if (Number.isFinite(music)) musicLevel = Math.min(1, Math.max(0, music));
-    if (Number.isFinite(effects)) sfxLevel = Math.min(1, Math.max(0, effects));
+    // Reset legacy zero-volume values once for the Secret Tales menu release.
+    // From then on, keep the player's own slider choices.
+    const defaultsVersion = localStorage.getItem("secret-tales-audio-defaults");
+    if (defaultsVersion !== "4") {
+      musicLevel = 0.8;
+      sfxLevel = 0.8;
+      localStorage.setItem("bergheim-music", "0.8");
+      localStorage.setItem("bergheim-sfx", "0.8");
+      localStorage.setItem("secret-tales-audio-defaults", "4");
+      return;
+    }
+    const storedMusic = localStorage.getItem("bergheim-music");
+    const storedEffects = localStorage.getItem("bergheim-sfx");
+    musicLevel = storedMusic === null ? 0.8 : Math.min(1, Math.max(0, Number(storedMusic) || 0));
+    sfxLevel = storedEffects === null ? 0.8 : Math.min(1, Math.max(0, Number(storedEffects) || 0));
   } catch {
-    // Private mode can block storage. Defaults still play.
+    // Private mode can block storage. Keep the 80% defaults.
+    musicLevel = 0.8;
+    sfxLevel = 0.8;
   }
 }
 

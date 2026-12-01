@@ -13,53 +13,8 @@ const STAIR_SURFACE = /stair|step|treppe|stufe|ramp/i;
 const WATER_SURFACE = /water|wasser/i;
 const DECOR = /baum|tree|leaf|plant|grass|bush|flower|spawn|smoke|rauch|sky|himmel|cloud|background/i;
 const HARD_PROP =
-  /sign|schild|wegweiser|fence|zaun|railing|rail|poller|bollard|street.?light|lamppost|barrier|wall|mauer|car|auto/i;
-const BUILDING_SCALE = 0.55;
-const SIGN_SCALE = 0.48;
-
-function scaleAroundFoot(root: THREE.Group, object: THREE.Object3D, factor: number) {
-  root.updateWorldMatrix(true, true);
-  const bounds = new THREE.Box3().setFromObject(object);
-  if (bounds.isEmpty()) return;
-
-  const pivot = bounds.getCenter(new THREE.Vector3());
-  pivot.y = bounds.min.y;
-  const parent = object.parent ?? root;
-  pivot.applyMatrix4(new THREE.Matrix4().copy(parent.matrixWorld).invert());
-
-  const wrapper = new THREE.Group();
-  wrapper.name = `scale_${object.name || "world_object"}`;
-  wrapper.position.set(pivot.x * (1 - factor), pivot.y * (1 - factor), pivot.z * (1 - factor));
-  wrapper.scale.setScalar(factor);
-  parent.add(wrapper);
-  root.updateWorldMatrix(true, true);
-  wrapper.updateWorldMatrix(true, true);
-  wrapper.add(object);
-  root.updateWorldMatrix(true, true);
-}
-
-function resizeOversizedObjects(root: THREE.Group) {
-  const targets: { object: THREE.Object3D; factor: number }[] = [];
-  root.traverse((object) => {
-    if (object === root) return;
-    const name = object.name.toLowerCase();
-    const isBuilding = BUILDINGS.test(name);
-    const isSign = SIGNS.test(name);
-    if (!isBuilding && !isSign) return;
-
-    let parent = object.parent;
-    while (parent && parent !== root) {
-      const parentName = parent.name.toLowerCase();
-      if (BUILDINGS.test(parentName) || SIGNS.test(parentName)) return;
-      parent = parent.parent;
-    }
-
-    targets.push({ object, factor: isBuilding ? BUILDING_SCALE : SIGN_SCALE });
-  });
-
-  for (const { object, factor } of targets) scaleAroundFoot(root, object, factor);
-}
-
+  /sign|schild|wegweiser|fence|zaun|railing|rail|poller|bollard|street.?light|lamppost|barrier|wall|wand|mauer|car|auto/i;
+const IRREGULAR_WALL = /castle|burg|wall.?and.?tower|burgmauer|burgwand/i;
 function footprint(box: THREE.Box3, inset: number): Block | null {
   const w = box.max.x - box.min.x;
   const d = box.max.z - box.min.z;
@@ -74,46 +29,38 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
 }
 
 export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
-  root.position.y += 0.5;
+  // Preserve the GLB's authored world transforms exactly. Only material and collision setup follows. 
   root.updateWorldMatrix(true, true);
-  resizeOversizedObjects(root);
 
   const blocks: Block[] = [];
   const streets: Block[] = [];
   const groupedCollisionMeshes = new Set<THREE.Object3D>();
 
-  // Use the explicitly authored collision groups first. Keeping scaled meshes
-  // under their original parent preserves these groups and their world bounds.
+  // Authored collision groups often wrap the visible building mesh itself.
+  // Build a blocker from each child mesh separately; never turn an empty Blender
+  // locator into a huge invisible rectangle.
   root.updateWorldMatrix(true, true);
   root.traverse((object) => {
     if (object === root || (object as THREE.Mesh).isMesh) return;
-    const name = object.name.toLowerCase();
-    if (!/kollision|collision/.test(name)) return;
-    if (/straße|strasse|road|boden|treppe|stufe|begehbar|betrettbar|walkable/.test(name)) return;
+    const groupName = object.name.toLowerCase();
+    if (!/kollision|collision/.test(groupName)) return;
+    if (/straße|strasse|road|boden|treppe|stufe|begehbar|betrettbar|walkable/.test(groupName)) return;
 
-    const box = new THREE.Box3().setFromObject(object);
-    if (!box.isEmpty()) {
-      const size = box.getSize(new THREE.Vector3());
-      // Flat collision groups are walkable surfaces, not walls/buildings.
-      if (size.y > 1.1) {
-        const block = footprint(box, 0.45);
-        if (block) blocks.push(block);
-        object.traverse((child) => {
-          if ((child as THREE.Mesh).isMesh) groupedCollisionMeshes.add(child);
-        });
-      }
-      return;
-    }
+    object.traverse((child) => {
+      const childMesh = child as THREE.Mesh;
+      if (!childMesh.isMesh) return;
+      groupedCollisionMeshes.add(childMesh);
+      const label = `${groupName} ${childMesh.name} ${childMesh.geometry?.name ?? ""}`.toLowerCase();
+      if (IRREGULAR_WALL.test(label)) return;
 
-    if (object.children.length === 0) {
-      const center = object.getWorldPosition(new THREE.Vector3());
-      const scale = object.getWorldScale(new THREE.Vector3());
-      const halfWidth = Math.max(0.45, Math.abs(scale.x) * BUILDING_SCALE);
-      const halfDepth = Math.max(0.45, Math.abs(scale.z) * BUILDING_SCALE);
-      if (halfWidth < 100 && halfDepth < 100) {
-        blocks.push({ x: center.x - halfWidth, z: center.z - halfDepth, w: halfWidth * 2, d: halfDepth * 2 });
-      }
-    }
+      childMesh.updateWorldMatrix(true, false);
+      const childBox = new THREE.Box3().setFromObject(childMesh);
+      if (childBox.isEmpty()) return;
+      const childSize = childBox.getSize(new THREE.Vector3());
+      if (childSize.y <= 1.1) return;
+      const block = footprint(childBox, 0.45);
+      if (block) blocks.push(block);
+    });
   });
 
   const walkables: THREE.Object3D[] = [];
@@ -127,23 +74,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     const name = mesh.name.toLowerCase();
-    if (!mesh.isMesh) {
-      if (/kollision|collision/.test(name) && object.children.length === 0) {
-        const center = object.getWorldPosition(new THREE.Vector3());
-        const scale = object.getWorldScale(new THREE.Vector3());
-        const halfWidth = Math.max(0.45, Math.abs(scale.x) * BUILDING_SCALE);
-        const halfDepth = Math.max(0.45, Math.abs(scale.z) * BUILDING_SCALE);
-        if (halfWidth < 100 && halfDepth < 100) {
-          blocks.push({
-            x: center.x - halfWidth,
-            z: center.z - halfDepth,
-            w: halfWidth * 2,
-            d: halfDepth * 2,
-          });
-        }
-      }
-      return;
-    }
+    if (!mesh.isMesh) return;
 
     const box = worldBox.setFromObject(mesh);
     if (box.isEmpty()) return;
@@ -175,12 +106,14 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     }
 
     const size = box.getSize(new THREE.Vector3());
-    const isNamedStair = STAIR_SURFACE.test(name);
+    const geometryNameForWalkability = mesh.geometry?.name?.toLowerCase() ?? "";
+    const objectLabel = `${name} ${geometryNameForWalkability}`;
+    const isNamedStair = STAIR_SURFACE.test(objectLabel);
     const genericWalkable =
-      !WATER_SURFACE.test(name) &&
-      !DECOR.test(name) &&
-      !BUILDINGS.test(name) &&
-      !HARD_PROP.test(name);
+      !WATER_SURFACE.test(objectLabel) &&
+      !DECOR.test(objectLabel) &&
+      !BUILDINGS.test(objectLabel) &&
+      !HARD_PROP.test(objectLabel);
     const isSmallWalkable =
       genericWalkable &&
       size.y >= 0.16 &&
@@ -201,16 +134,16 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const isWalkableCandidate =
       isNamedStair || isSmallWalkable || isFlatWalkable || isBroadStairCandidate;
     if (isWalkableCandidate && !walkables.includes(mesh)) walkables.push(mesh);
-    if (name.includes("plane") && Math.max(size.x, size.z) > 800) {
+    if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
       if (!walkables.includes(mesh)) walkables.push(mesh);
       areas.tank.push(mesh);
       return;
     }
 
     mapBounds.union(box);
-    if (GROUND.test(name)) {
-      if (WALKABLE_SURFACE.test(name) && !walkables.includes(mesh)) walkables.push(mesh);
-      if (/straße|strasse|road|asphalt|fahrbahn/i.test(name) && size.x < 700 && size.z < 700) {
+    if (GROUND.test(objectLabel)) {
+      if (WALKABLE_SURFACE.test(objectLabel) && !walkables.includes(mesh)) walkables.push(mesh);
+      if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel) && size.x < 700 && size.z < 700) {
         const road = footprint(box, 0);
         if (road) streets.push(road);
       }
@@ -223,25 +156,21 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     }
 
     const height = size.y;
-    const isBuilding = BUILDINGS.test(name) && size.x < 100 && size.z < 100 && height > 2;
-    const isHardProp = HARD_PROP.test(name);
-    const smallSolid =
-      !DECOR.test(name) &&
-      !WALKABLE_SURFACE.test(name) &&
-      height > 0.8 &&
-      box.min.y < 1.5 &&
-      size.x > 0.3 &&
-      size.z > 0.3 &&
-      size.x < 18 &&
-      size.z < 18;
-    if (!groupedCollisionMeshes.has(mesh) && (isBuilding || isHardProp || smallSolid) && !DECOR.test(name)) {
-      const collisionShape = name.includes("kollision") || name.includes("collision");
-      const inset = collisionShape ? 0.55 : isBuilding ? 0.7 : 0.12;
-      const block = footprint(box, inset);
-      if (block) blocks.push(block);
-      if (collisionShape) {
-        mesh.visible = false;
-        return;
+    const geometryName = mesh.geometry?.name?.toLowerCase() ?? "";
+    const label = `${name} ${geometryName}`;
+    const isBuilding = BUILDINGS.test(label) && size.x < 100 && size.z < 100 && height > 2;
+    const isHardProp = HARD_PROP.test(label);
+    const collisionShape = /kollision|collision/.test(label);
+    const irregularWall = IRREGULAR_WALL.test(label);
+
+    // Kollision in the Blender node name does not mean "invisible":
+    // many of these nodes are the actual textured houses, shops and fences.
+    // Keep them rendered and use a blocker only for their footprint.
+    if (!groupedCollisionMeshes.has(mesh) && (isBuilding || isHardProp || collisionShape) && !DECOR.test(label)) {
+      if (!irregularWall) {
+        const inset = collisionShape ? 0.55 : isBuilding ? 0.7 : 0.12;
+        const block = footprint(box, inset);
+        if (block) blocks.push(block);
       }
     }
 
