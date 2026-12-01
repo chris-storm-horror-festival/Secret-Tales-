@@ -674,79 +674,6 @@ export function LastStop() {
         );
       });
 
-    const loadChunkedModel = async (
-      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
-      paths: string[],
-      start: number,
-      span: number,
-    ) => {
-      // Read only response headers first, then stream the parts sequentially
-      // into a single target buffer. This works with both the existing map
-      // and the smaller V4 replacement without allocating two full copies.
-      const responses: Response[] = [];
-      for (const path of paths) {
-        const response = await fetch(gameAsset(path), { cache: "force-cache" });
-        if (!response.ok) throw new Error(`Datei fehlt: ${path}`);
-        responses.push(response);
-      }
-
-      const lengths = responses.map((response) => Number(response.headers.get("content-length") ?? 0));
-      const encodings = responses.map((response) => response.headers.get("content-encoding"));
-      const canStreamIntoOneBuffer =
-        responses.every((response) => Boolean(response.body)) &&
-        lengths.every((length) => Number.isSafeInteger(length) && length > 0) &&
-        encodings.every((encoding) => !encoding || encoding === "identity");
-
-      let joined: Uint8Array;
-      let offset = 0;
-
-      if (canStreamIntoOneBuffer) {
-        const totalBytes = lengths.reduce((sum, length) => sum + length, 0);
-        joined = new Uint8Array(totalBytes);
-        for (let partIndex = 0; partIndex < responses.length; partIndex++) {
-          const reader = responses[partIndex].body!.getReader();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (offset + value.byteLength > totalBytes) {
-                throw new Error("Die Karten-Datei ist größer als angekündigt.");
-              }
-              joined.set(value, offset);
-              offset += value.byteLength;
-              if (!dead) setProgress(start + Math.min(span, Math.round((span * offset) / totalBytes)));
-            }
-          } finally {
-            reader.releaseLock();
-          }
-        }
-        if (offset !== totalBytes) {
-          throw new Error(`Karten-Datei unvollständig: ${offset} von ${totalBytes} Bytes geladen.`);
-        }
-      } else {
-        // Compatibility fallback for browsers/CDNs that omit Content-Length.
-        const parts: Uint8Array[] = [];
-        let totalBytes = 0;
-        for (const response of responses) {
-          const part = new Uint8Array(await response.arrayBuffer());
-          parts.push(part);
-          totalBytes += part.byteLength;
-          if (!dead) setProgress(start + Math.round((span * parts.length) / responses.length));
-        }
-        joined = new Uint8Array(totalBytes);
-        offset = 0;
-        for (const part of parts) {
-          joined.set(part, offset);
-          offset += part.byteLength;
-        }
-        parts.length = 0;
-      }
-
-      if (!dead) setProgress(start + span);
-      return new Promise<import("three/addons/loaders/GLTFLoader.js").GLTF>((resolve, reject) => {
-        loader.parse(joined.buffer, gameAsset("/models/"), resolve, reject);
-      });
-    };
 
     void (async () => {
       try {
@@ -762,12 +689,7 @@ export function LastStop() {
 
         if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          const map = await loadChunkedModel(
-            loader,
-            ["/models/katzenelnbogen.glb.part-00", "/models/katzenelnbogen.glb.part-01"],
-            8,
-            42,
-          );
+          const map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
