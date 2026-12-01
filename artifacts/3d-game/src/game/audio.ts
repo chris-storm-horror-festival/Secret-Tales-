@@ -7,16 +7,33 @@ let started = false;
 let muted = false;
 let bound = false;
 
-let musicLevel = 1;
-let sfxLevel = 1;
+let musicLevel = 0.8;
+let sfxLevel = 0.8;
 
 function loadLevels() {
   if (typeof window === "undefined") return;
   try {
-    const music = Number(localStorage.getItem("bergheim-music"));
-    const effects = Number(localStorage.getItem("bergheim-sfx"));
-    if (Number.isFinite(music)) musicLevel = Math.min(1, Math.max(0, music));
-    if (Number.isFinite(effects)) sfxLevel = Math.min(1, Math.max(0, effects));
+    // One-time migration: older builds treated missing localStorage values as 0.
+    // Set the requested 80% defaults once, then preserve future user settings.
+    const defaultsVersion = localStorage.getItem("bergheim-audio-defaults");
+    if (defaultsVersion !== "2") {
+      musicLevel = 0.8;
+      sfxLevel = 0.8;
+      localStorage.setItem("bergheim-music", "0.8");
+      localStorage.setItem("bergheim-sfx", "0.8");
+      localStorage.setItem("bergheim-audio-defaults", "2");
+      return;
+    }
+    const storedMusic = localStorage.getItem("bergheim-music");
+    const storedEffects = localStorage.getItem("bergheim-sfx");
+    if (storedMusic !== null) {
+      const music = Number(storedMusic);
+      if (Number.isFinite(music)) musicLevel = Math.min(1, Math.max(0, music));
+    }
+    if (storedEffects !== null) {
+      const effects = Number(storedEffects);
+      if (Number.isFinite(effects)) sfxLevel = Math.min(1, Math.max(0, effects));
+    }
   } catch {
     // Private mode can block storage. Defaults still play.
   }
