@@ -76,14 +76,10 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   // authoritative start-position and facing-direction marker.
   let characterHeight = 2.2;
   let characterOffsetY = 0;
-  let kikoGuide: THREE.Mesh | null = null;
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    const label = mesh.name.toLowerCase();
-    if (!mesh.isMesh || !label.includes("kiko") || !(label.includes("löschen") || label.includes("hilfe"))) return;
-    kikoGuide = mesh;
-  });
-  if (kikoGuide?.geometry) {
+  const kikoGuide = root.getObjectByName(
+    "Kiko (löschen ist nur Hillfe um denn richrigen kiko seine höche anzupassen)",
+  ) as THREE.Mesh | null;
+  if (kikoGuide?.isMesh && kikoGuide.geometry) {
     const guideGeometry = kikoGuide.geometry;
     if (!guideGeometry.boundingBox) guideGeometry.computeBoundingBox();
     const guideBounds = guideGeometry.boundingBox;
