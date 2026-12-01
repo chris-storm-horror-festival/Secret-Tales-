@@ -42,6 +42,8 @@ const maps: Array<{
 
 export default function MapSelection({ selectedMap, onSelect, onStart, onBack, error, controllerManagedByEngine, padOn }: MapSelectionProps) {
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const actionsRef = useRef({ onSelect, onStart, onBack });
+  actionsRef.current = { onSelect, onStart, onBack };
   const [gamepadDetected, setGamepadDetected] = useState(false);
   const gamepadDetectedRef = useRef(false);
   const selected = maps.find((map) => map.id === selectedMap) ?? maps[0];
@@ -87,10 +89,10 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
           a: pressed(0),
           b: pressed(1),
         };
-        if ((next.left && !previous.left) || (next.up && !previous.up)) onSelect("bergheim");
-        else if ((next.right && !previous.right) || (next.down && !previous.down)) onSelect("katzenelnbogen");
-        if (next.a && !previous.a) onStart();
-        if (next.b && !previous.b) onBack();
+        if ((next.left && !previous.left) || (next.up && !previous.up)) actionsRef.current.onSelect("bergheim");
+        else if ((next.right && !previous.right) || (next.down && !previous.down)) actionsRef.current.onSelect("katzenelnbogen");
+        if (next.a && !previous.a) actionsRef.current.onStart();
+        if (next.b && !previous.b) actionsRef.current.onBack();
         previous = next;
       } else {
         previous = { left: false, right: false, up: false, down: false, a: false, b: false };
@@ -118,7 +120,7 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
       window.removeEventListener("gamepadconnected", onConnected);
       window.removeEventListener("gamepaddisconnected", onDisconnected);
     };
-  }, [controllerManagedByEngine, onBack, onSelect, onStart]);
+  }, [controllerManagedByEngine]);
 
 
   useEffect(() => {
