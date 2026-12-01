@@ -29,6 +29,8 @@ export type MapPack = {
   walkables: THREE.Object3D[];
   /** Exact GLB road surfaces used to prevent oversized AABB blockers from sealing roads. */
   roadSurfaces?: THREE.Object3D[];
+  /** Rendered static meshes used by enemy vision raycasts. */
+  occluders?: THREE.Object3D[];
   areas: Record<AreaId, THREE.Object3D[]>;
   anchors: Anchors;
   spawn: { x: number; y?: number; z: number; yaw: number };
