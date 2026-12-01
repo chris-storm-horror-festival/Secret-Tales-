@@ -356,6 +356,10 @@ export class NightEngine {
   private reduce: boolean;
   private blocks: Block[];
   private walkables: THREE.Object3D[] = [];
+  private roadSurfaces: THREE.Object3D[] = [];
+  private roadRaycaster = new THREE.Raycaster();
+  private roadRayOrigin = new THREE.Vector3();
+  private roadRayDown = new THREE.Vector3(0, -1, 0);
   private groundRaycaster = new THREE.Raycaster();
   private groundOrigin = new THREE.Vector3();
   private groundDown = new THREE.Vector3(0, -1, 0);
@@ -553,6 +557,7 @@ export class NightEngine {
       this.blocks = pack.blocks;
       this.streets = pack.streets;
       this.walkables = pack.walkables;
+      this.roadSurfaces = pack.roadSurfaces ?? [];
       this.areas = pack.areas;
       this.indexProps();
       this.scene.add(pack.group);
@@ -1320,17 +1325,48 @@ export class NightEngine {
     }
   }
 
+  private isOnAuthoredRoad(x: number, z: number) {
+    if (!this.roadSurfaces.length) return false;
+
+    // Test against the actual triangulated GLB road, not its broad bounding box.
+    this.roadRaycaster.near = 0;
+    this.roadRaycaster.far = 6;
+    this.roadRaycaster.set(
+      this.roadRayOrigin.set(x, this.player.y + 3.5, z),
+      this.roadRayDown,
+    );
+    const hits = this.roadRaycaster.intersectObjects(this.roadSurfaces, false);
+    for (const hit of hits) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal
+        .clone()
+        .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+        .normalize();
+      if (normal.y < 0.72) continue;
+      if (Math.abs(hit.point.y - this.player.y) > 1.05) continue;
+      return true;
+    }
+    return false;
+  }
+
   private collide(x: number, z: number) {
     const cell = 6;
     const cx = Math.floor(x / cell);
     const cz = Math.floor(z / cell);
     const near = this.nearSolids;
     near.length = 0;
+    const onRoad = this.isOnAuthoredRoad(x, z);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const list = this.solidGrid.get(`${cx + dx},${cz + dz}`);
         if (!list) continue;
-        for (const block of list) near.push(block);
+        for (const block of list) {
+          // A facade's AABB can spill across the lane even when its actual
+          // triangles sit off-road. Do not let oversized rectangles seal a
+          // confirmed road surface; small props keep their normal collision.
+          if (onRoad && (Math.max(block.w, block.d) > 4.5 || block.w * block.d > 16)) continue;
+          near.push(block);
+        }
       }
     }
     return pushCircle(x, z, near);
