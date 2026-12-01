@@ -14,52 +14,6 @@ const WATER_SURFACE = /water|wasser/i;
 const DECOR = /baum|tree|leaf|plant|grass|bush|flower|spawn|smoke|rauch|sky|himmel|cloud|background/i;
 const HARD_PROP =
   /sign|schild|wegweiser|fence|zaun|railing|rail|poller|bollard|street.?light|lamppost|barrier|wall|mauer|car|auto/i;
-const BUILDING_SCALE = 0.55;
-const SIGN_SCALE = 0.48;
-
-function scaleAroundFoot(root: THREE.Group, object: THREE.Object3D, factor: number) {
-  root.updateWorldMatrix(true, true);
-  const bounds = new THREE.Box3().setFromObject(object);
-  if (bounds.isEmpty()) return;
-
-  const pivot = bounds.getCenter(new THREE.Vector3());
-  pivot.y = bounds.min.y;
-  const parent = object.parent ?? root;
-  pivot.applyMatrix4(new THREE.Matrix4().copy(parent.matrixWorld).invert());
-
-  const wrapper = new THREE.Group();
-  wrapper.name = `scale_${object.name || "world_object"}`;
-  wrapper.position.set(pivot.x * (1 - factor), pivot.y * (1 - factor), pivot.z * (1 - factor));
-  wrapper.scale.setScalar(factor);
-  parent.add(wrapper);
-  root.updateWorldMatrix(true, true);
-  wrapper.updateWorldMatrix(true, true);
-  wrapper.add(object);
-  root.updateWorldMatrix(true, true);
-}
-
-function resizeOversizedObjects(root: THREE.Group) {
-  const targets: { object: THREE.Object3D; factor: number }[] = [];
-  root.traverse((object) => {
-    if (object === root) return;
-    const name = object.name.toLowerCase();
-    const isBuilding = BUILDINGS.test(name);
-    const isSign = SIGNS.test(name);
-    if (!isBuilding && !isSign) return;
-
-    let parent = object.parent;
-    while (parent && parent !== root) {
-      const parentName = parent.name.toLowerCase();
-      if (BUILDINGS.test(parentName) || SIGNS.test(parentName)) return;
-      parent = parent.parent;
-    }
-
-    targets.push({ object, factor: isBuilding ? BUILDING_SCALE : SIGN_SCALE });
-  });
-
-  for (const { object, factor } of targets) scaleAroundFoot(root, object, factor);
-}
-
 function footprint(box: THREE.Box3, inset: number): Block | null {
   const w = box.max.x - box.min.x;
   const d = box.max.z - box.min.z;
@@ -74,16 +28,15 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
 }
 
 export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
-  root.position.y += 0.5;
+  // Preserve the GLB's authored world transforms exactly. Only material and collision setup follows. 
   root.updateWorldMatrix(true, true);
-  resizeOversizedObjects(root);
 
   const blocks: Block[] = [];
   const streets: Block[] = [];
   const groupedCollisionMeshes = new Set<THREE.Object3D>();
 
-  // Use the explicitly authored collision groups first. Keeping scaled meshes
-  // under their original parent preserves these groups and their world bounds.
+  // Use the explicitly authored collision groups first. Keep every visible mesh
+  // in its original hierarchy and preserve the GLB's authored size and position.
   root.updateWorldMatrix(true, true);
   root.traverse((object) => {
     if (object === root || (object as THREE.Mesh).isMesh) return;
@@ -108,8 +61,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     if (object.children.length === 0) {
       const center = object.getWorldPosition(new THREE.Vector3());
       const scale = object.getWorldScale(new THREE.Vector3());
-      const halfWidth = Math.max(0.45, Math.abs(scale.x) * BUILDING_SCALE);
-      const halfDepth = Math.max(0.45, Math.abs(scale.z) * BUILDING_SCALE);
+      const halfWidth = Math.max(0.45, Math.abs(scale.x) * 0.5);
+      const halfDepth = Math.max(0.45, Math.abs(scale.z) * 0.5);
       if (halfWidth < 100 && halfDepth < 100) {
         blocks.push({ x: center.x - halfWidth, z: center.z - halfDepth, w: halfWidth * 2, d: halfDepth * 2 });
       }
@@ -131,8 +84,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       if (/kollision|collision/.test(name) && object.children.length === 0) {
         const center = object.getWorldPosition(new THREE.Vector3());
         const scale = object.getWorldScale(new THREE.Vector3());
-        const halfWidth = Math.max(0.45, Math.abs(scale.x) * BUILDING_SCALE);
-        const halfDepth = Math.max(0.45, Math.abs(scale.z) * BUILDING_SCALE);
+        const halfWidth = Math.max(0.45, Math.abs(scale.x) * 0.5);
+        const halfDepth = Math.max(0.45, Math.abs(scale.z) * 0.5);
         if (halfWidth < 100 && halfDepth < 100) {
           blocks.push({
             x: center.x - halfWidth,
