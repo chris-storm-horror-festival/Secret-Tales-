@@ -211,7 +211,7 @@ function TitleMenu({
   return (
     <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]">
       <img
-        src={gameAsset("/images/background-secret-tales.webp")}
+        src={gameAsset("/images/background-secret-tales.webp?v=2")}
         alt=""
         aria-hidden="true"
         className="ps1-menu-background"
@@ -923,7 +923,7 @@ export function LastStop() {
       {snap.inv && snap.phase !== "title" ? (
         <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
           <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.webp")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
+            <img src={gameAsset("/images/inventory-panel.webp?v=2")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
             <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
               {snap.slots.map((item, index) => (
                 <button
@@ -1239,7 +1239,7 @@ function Life({ life }: { life: number }) {
   return (
     <div className="mt-1.5 w-40 max-w-[42vw]">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.webp")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
+        <img src={gameAsset("/images/health-bar.webp?v=2")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
         <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
           <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
         </div>
