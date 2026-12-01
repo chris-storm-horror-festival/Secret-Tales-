@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, MapPin } from "lucide-react";
 import { gameAsset } from "@/game/assets";
-import "./map-selection.css";
 
 export type MapId = "bergheim" | "katzenelnbogen";
 
@@ -15,44 +13,30 @@ type MapSelectionProps = {
   padOn: boolean;
 };
 
-const maps: Array<{
-  id: MapId;
-  name: string;
-  subtitle: string;
-  description: string;
-  status: string;
-  image?: string;
-}> = [
-  {
-    id: "bergheim",
-    name: "Bergheim",
-    subtitle: "HAUPTSPIEL · DEUTSCHLAND",
-    description: "Ein verschneites Dorf. Verlassene Wege. Etwas ist nicht, was es scheint.",
-    status: "VERFÜGBAR",
-    image: gameAsset("/images/bergheim-map.jpg"),
-  },
-  {
-    id: "katzenelnbogen",
-    name: "Katzenelnbogen",
-    subtitle: "DLC · TESTGEBIET",
-    description: "Ein neuer Ort wartet in der Dunkelheit. Erkunde das Testgebiet.",
-    status: "DLC TESTKARTE",
-  },
+const chapters: Array<{ id: MapId; label: string; subtitle: string }> = [
+  { id: "bergheim", label: "KAPITEL 1 — MARIUS", subtitle: "BERGHEIM" },
+  { id: "katzenelnbogen", label: "KAPITEL 2 — KIKO", subtitle: "KATZENELNBOGEN" },
 ];
 
-export default function MapSelection({ selectedMap, onSelect, onStart, onBack, error, controllerManagedByEngine, padOn }: MapSelectionProps) {
-  const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const actionsRef = useRef({ onSelect, onStart, onBack });
-  actionsRef.current = { onSelect, onStart, onBack };
+export default function MapSelection({
+  selectedMap,
+  onSelect,
+  onStart,
+  onBack,
+  error,
+  controllerManagedByEngine,
+  padOn,
+}: MapSelectionProps) {
   const [gamepadDetected, setGamepadDetected] = useState(false);
-  const gamepadDetectedRef = useRef(false);
-  const selected = maps.find((map) => map.id === selectedMap) ?? maps[0];
+  const detectedRef = useRef(false);
+  const actionsRef = useRef({ onSelect, onStart, onBack, selectedMap });
+  actionsRef.current = { onSelect, onStart, onBack, selectedMap };
 
   useEffect(() => {
     if (controllerManagedByEngine) return;
     let raf = 0;
     let alive = true;
-    let previous = { left: false, right: false, up: false, down: false, a: false, b: false };
+    let previous = { up: false, down: false, left: false, right: false, a: false, b: false };
 
     const tick = () => {
       if (!alive) return;
@@ -70,8 +54,8 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
       }
 
       const detected = Boolean(pad);
-      if (gamepadDetectedRef.current !== detected) {
-        gamepadDetectedRef.current = detected;
+      if (detectedRef.current !== detected) {
+        detectedRef.current = detected;
         setGamepadDetected(detected);
       }
 
@@ -82,34 +66,35 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
         };
         const axis = (index: number) => pad?.axes[index] ?? 0;
         const next = {
-          left: pressed(14) || axis(0) < -0.6,
-          right: pressed(15) || axis(0) > 0.6,
           up: pressed(12) || axis(1) < -0.6,
           down: pressed(13) || axis(1) > 0.6,
+          left: pressed(14) || axis(0) < -0.6,
+          right: pressed(15) || axis(0) > 0.6,
           a: pressed(0),
           b: pressed(1),
         };
-        if ((next.left && !previous.left) || (next.up && !previous.up)) actionsRef.current.onSelect("bergheim");
-        else if ((next.right && !previous.right) || (next.down && !previous.down)) actionsRef.current.onSelect("katzenelnbogen");
+        if ((next.up && !previous.up) || (next.left && !previous.left)) {
+          actionsRef.current.onSelect("bergheim");
+        } else if ((next.down && !previous.down) || (next.right && !previous.right)) {
+          actionsRef.current.onSelect("katzenelnbogen");
+        }
         if (next.a && !previous.a) actionsRef.current.onStart();
         if (next.b && !previous.b) actionsRef.current.onBack();
         previous = next;
       } else {
-        previous = { left: false, right: false, up: false, down: false, a: false, b: false };
+        previous = { up: false, down: false, left: false, right: false, a: false, b: false };
       }
       raf = window.requestAnimationFrame(tick);
     };
 
     const onConnected = () => {
-      if (!gamepadDetectedRef.current) {
-        gamepadDetectedRef.current = true;
-        setGamepadDetected(true);
-      }
+      detectedRef.current = true;
+      setGamepadDetected(true);
     };
     const onDisconnected = () => {
-      previous = { left: false, right: false, up: false, down: false, a: false, b: false };
-      gamepadDetectedRef.current = false;
+      detectedRef.current = false;
       setGamepadDetected(false);
+      previous = { up: false, down: false, left: false, right: false, a: false, b: false };
     };
     window.addEventListener("gamepadconnected", onConnected);
     window.addEventListener("gamepaddisconnected", onDisconnected);
@@ -122,123 +107,92 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
     };
   }, [controllerManagedByEngine]);
 
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-      if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
+      if (event.code === "ArrowLeft" || event.code === "ArrowUp") {
         event.preventDefault();
-        const next = selectedMap === "bergheim" ? "katzenelnbogen" : "bergheim";
-        onSelect(next);
-        cardRefs.current[next === "bergheim" ? 0 : 1]?.focus();
-      } else if (event.code === "Enter" && target === document.body) {
+        actionsRef.current.onSelect("bergheim");
+      } else if (event.code === "ArrowRight" || event.code === "ArrowDown") {
         event.preventDefault();
-        onStart();
+        actionsRef.current.onSelect("katzenelnbogen");
+      } else if (event.code === "Enter" || event.code === "Space") {
+        event.preventDefault();
+        actionsRef.current.onStart();
       } else if (event.code === "Escape") {
         event.preventDefault();
-        onBack();
+        actionsRef.current.onBack();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onBack, onSelect, onStart, selectedMap]);
+  }, []);
 
   return (
-    <section className="map-select" aria-labelledby="map-select-title">
-      <div
-        className="map-select__backdrop"
-        style={{
-          backgroundImage: `linear-gradient(90deg, rgba(11, 10, 9, .93), rgba(14, 13, 11, .83) 44%, rgba(10, 9, 8, .94)), url("${gameAsset("/images/background-secret-tales.webp?v=2")}")`,
-        }}
+    <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]" aria-labelledby="chapter-select-title">
+      <img
+        src={gameAsset("/images/background-secret-tales.webp?v=3")}
+        alt=""
         aria-hidden="true"
+        className="ps1-menu-background"
       />
-      <div className="map-select__scanlines" aria-hidden="true" />
+      <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
+      <div className="ps1-menu-scanlines pointer-events-none absolute inset-0" />
 
-      <div className="map-select__shell">
-        <header className="map-select__header">
-          <button className="map-select__back" type="button" onClick={onBack}>
-            <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
-            <span>ZURÜCK</span>
-          </button>
-          <div className="map-select__brand">
-            <span className="map-select__brand-kicker">SECRET</span>
-            <span className="map-select__brand-title">TALES</span>
-          </div>
-          <span className="map-select__chapter">KAPITEL 01 <i aria-hidden="true" /></span>
-        </header>
+      <button
+        type="button"
+        onClick={onBack}
+        className="ps1-back-link absolute left-5 top-5 z-10 px-2 py-1 font-serif text-xs uppercase tracking-[0.16em] sm:left-8 sm:top-8"
+      >
+        ← ZURÜCK
+      </button>
 
-        <main className="map-select__main">
-          <div className="map-select__intro">
-            <p className="map-select__eyebrow"><span /> EINSATZGEBIET WÄHLEN</p>
-            <h1 id="map-select-title">Wohin führt<br className="map-select__mobile-break" /> die Nacht?</h1>
-            <p className="map-select__hint">WÄHLE DEINEN ORT, UM FORTZUFAHREN</p>
-          </div>
+      <header className="absolute left-0 right-0 top-[10%] z-10 text-center">
+        <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
+        <p className="mt-1 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:4px_4px_0_#4a0000] sm:text-5xl">
+          TALES
+        </p>
+      </header>
 
-          <div className="map-select__cards" role="group" aria-label="Karte auswählen">
-            {maps.map((map, index) => {
-              const isSelected = selectedMap === map.id;
-              return (
-                <button
-                  key={map.id}
-                  ref={(node) => { cardRefs.current[index] = node; }}
-                  type="button"
-                  className={`map-card${isSelected ? " is-selected" : ""}${map.id === "katzenelnbogen" ? " map-card--dlc" : ""}`}
-                  aria-pressed={isSelected}
-                  onClick={() => onSelect(map.id)}
-                >
-                  <span className="map-card__image-wrap">
-                    {map.image ? (
-                      <img className="map-card__image" src={map.image} alt={`Handgezeichnete Karte von ${map.name}`} />
-                    ) : (
-                      <span className="map-card__unmapped" aria-hidden="true">
-                        <span className="map-card__contour map-card__contour--one" />
-                        <span className="map-card__contour map-card__contour--two" />
-                        <span className="map-card__crosshair">+</span>
-                        <span className="map-card__coordinates">50°16′ N&nbsp; · &nbsp;7°58′ O</span>
-                      </span>
-                    )}
-                    <span className="map-card__image-shade" />
-                    <span className="map-card__number">0{index + 1}</span>
-                    <span className="map-card__pin"><MapPin size={15} aria-hidden="true" /> {map.status}</span>
-                    <span className="map-card__selected-mark" aria-hidden="true">AUSGEWÄHLT</span>
-                  </span>
-                  <span className="map-card__body">
-                    <span className="map-card__meta">{map.subtitle}</span>
-                    <span className="map-card__name">{map.name}</span>
-                    <span className="map-card__description">{map.description}</span>
-                    <span className="map-card__choose">
-                      {isSelected ? "EINSATZGEBIET GEWÄHLT" : "EINSATZGEBIET WÄHLEN"}
-                      <span aria-hidden="true">{isSelected ? "—" : "→"}</span>
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+      <main className="absolute inset-x-0 top-[29%] z-10 flex flex-col items-center px-4 text-center">
+        <h1 id="chapter-select-title" className="mb-7 font-serif text-lg uppercase tracking-[0.2em] text-[#e2d3c5] [text-shadow:0_2px_4px_#000] sm:mb-9 sm:text-xl">
+          KAPITEL AUSWAHL
+        </h1>
 
-          <div className="map-select__footer">
-            <div className="map-select__selected-note" aria-live="polite">
-              <span className="map-select__signal" />
-              <span>AKTUELLE KARTE <strong>{selected.name.toUpperCase()}</strong></span>
-            </div>
-            <div className="map-select__actions">
-              <button className="map-select__start" type="button" onClick={onStart}>
-                <span>SPIEL STARTEN</span>
-                <ArrowRight size={17} aria-hidden="true" />
+        <nav className="flex w-[min(92vw,520px)] flex-col items-center gap-3" aria-label="Kapitel auswählen">
+          {chapters.map((chapter) => {
+            const active = selectedMap === chapter.id;
+            return (
+              <button
+                key={chapter.id}
+                type="button"
+                aria-pressed={active}
+                onMouseEnter={() => onSelect(chapter.id)}
+                onFocus={() => onSelect(chapter.id)}
+                onClick={() => onSelect(chapter.id)}
+                className={`ps1-chapter-choice w-full border-0 bg-transparent px-3 py-2 text-center font-serif text-[18px] uppercase tracking-[0.12em] transition sm:text-[22px] ${active ? "is-selected" : ""}`}
+              >
+                <span className="block">{active ? "› " : ""}{chapter.label}</span>
+                <span className="mt-1 block text-[9px] tracking-[0.24em] text-[#a99482] sm:text-[10px]">{chapter.subtitle}</span>
+                {active ? <span className="mx-auto mt-2 block h-0.5 w-3/4 bg-gradient-to-r from-transparent via-[#ff7b32] to-transparent shadow-[0_0_9px_2px_rgba(255,77,22,.55)]" /> : null}
               </button>
-            </div>
-          </div>
-          {error ? <p className="map-select__error" role="alert">{error}</p> : null}
-        </main>
+            );
+          })}
+        </nav>
 
-        <footer className="map-select__bottom">
-          <span>SECRET TALES · DEUTSCHLAND</span>
-          <span className="map-select__controls">{padOn || gamepadDetected ? "GAMEPAD ERKANNT · STICK / D-PAD · A START · B ZURÜCK" : <><kbd>←</kbd><kbd>→</kbd> ODER TAB <b>·</b> ENTER START</>}</span>
-          <span>WINTER ’98</span>
-        </footer>
-      </div>
+        <button type="button" onClick={onStart} className="ps1-menu-action mt-7 px-7 py-2 font-serif text-xs uppercase tracking-[0.18em] sm:mt-9">
+          KAPITEL STARTEN
+        </button>
+        {error ? <p className="mt-4 max-w-[90vw] font-serif text-[11px] tracking-wide text-[#ff9b80]" role="alert">{error}</p> : null}
+      </main>
+
+      <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 px-3 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/70">
+        {padOn || gamepadDetected
+          ? "GAMEPAD ERKANNT · STICK / D-PAD · A START · B ZURÜCK"
+          : "↑ / ↓ KAPITEL WÄHLEN · ENTER START · ESC ZURÜCK"}
+      </p>
     </section>
   );
 }
