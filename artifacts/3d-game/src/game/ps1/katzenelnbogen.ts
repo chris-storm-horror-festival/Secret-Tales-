@@ -28,18 +28,20 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
   };
 }
 
-function stabilizeRoadMaterial(mesh: THREE.Mesh) {
+function stabilizeSurfaceMaterial(mesh: THREE.Mesh, priority: "road" | "ground", order: number) {
   const source = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   const biased = source.map((material) => {
-    const roadMaterial = material.clone() as THREE.MeshStandardMaterial;
-    // Keep the road just in front of coplanar ground meshes. Clone first so
-    // shared Blender materials on sidewalks/buildings are not changed globally.
-    roadMaterial.polygonOffset = true;
-    roadMaterial.polygonOffsetFactor = -1;
-    roadMaterial.polygonOffsetUnits = -2;
-    roadMaterial.depthWrite = true;
-    roadMaterial.needsUpdate = true;
-    return roadMaterial;
+    const surfaceMaterial = material.clone() as THREE.MeshStandardMaterial;
+    // Road surfaces must win against the ordinary ground beneath them.
+    // Give every imported surface a deterministic depth bias as well, so
+    // overlapping Blender meshes cannot alternate in the depth buffer.
+    surfaceMaterial.polygonOffset = true;
+    surfaceMaterial.polygonOffsetFactor = priority === "road" ? -4 : 2;
+    surfaceMaterial.polygonOffsetUnits =
+      priority === "road" ? -8 - order * 0.05 : 4 + order * 0.05;
+    surfaceMaterial.depthWrite = true;
+    surfaceMaterial.needsUpdate = true;
+    return surfaceMaterial;
   });
   mesh.material = Array.isArray(mesh.material) ? biased : biased[0];
 }
@@ -89,6 +91,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
 
   const walkables: THREE.Object3D[] = [];
   const roadSurfaces: THREE.Object3D[] = [];
+  let roadSurfaceOrder = 0;
+  let groundSurfaceOrder = 0;
   const occluders: THREE.Object3D[] = [];
   const areas: MapPack["areas"] = { tank: [], city: [], camp: [] };
   const mapBounds = new THREE.Box3();
@@ -171,8 +175,12 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const size = box.getSize(new THREE.Vector3());
     const geometryNameForWalkability = mesh.geometry?.name?.toLowerCase() ?? "";
     const objectLabel = `${name} ${geometryNameForWalkability}`;
-    if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel)) {
-      stabilizeRoadMaterial(mesh);
+    const isRoadSurface = /straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel);
+    const isGroundSurface = GROUND.test(objectLabel);
+    if (isRoadSurface) {
+      stabilizeSurfaceMaterial(mesh, "road", roadSurfaceOrder++);
+    } else if (isGroundSurface) {
+      stabilizeSurfaceMaterial(mesh, "ground", groundSurfaceOrder++);
     }
     if (
       mesh.visible &&
