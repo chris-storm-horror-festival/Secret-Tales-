@@ -735,11 +735,12 @@ export function LastStop() {
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
           if (dead) return;
-          const { installKikoCharacter } = await import("@/game/ps1/actors");
-          installKikoCharacter(character.scene, character.animations);
           const { prepareKatzenelnbogen } = await import("@/game/ps1/katzenelnbogen");
+          const mapPack = prepareKatzenelnbogen(map.scene);
+          const { installKikoCharacter } = await import("@/game/ps1/actors");
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
           await paint("Welt wird vorbereitet", 96);
-          engine = new Engine(canvas, prepareKatzenelnbogen(map.scene), {
+          engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
             testMode: true,
           });
