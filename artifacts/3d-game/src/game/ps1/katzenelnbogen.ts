@@ -199,11 +199,20 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const isHardProp = HARD_PROP.test(label);
     const collisionShape = /kollision|collision/.test(label);
     const irregularWall = IRREGULAR_WALL.test(label);
+    // This imported facade has a 41 x 42 m bounding box that spills across the
+    // road and spawn lane. Keep the rendered building, but do not use its
+    // oversized AABB as a solid blocker.
+    const oversizedTravelAgencyBounds = /yellow_corner_travel_agency/i.test(label);
 
     // Kollision in the Blender node name does not mean "invisible":
     // many of these nodes are the actual textured houses, shops and fences.
     // Keep them rendered and use a blocker only for their footprint.
-    if (!groupedCollisionMeshes.has(mesh) && (isBuilding || isHardProp || collisionShape) && !DECOR.test(label)) {
+    if (
+      !oversizedTravelAgencyBounds &&
+      !groupedCollisionMeshes.has(mesh) &&
+      (isBuilding || isHardProp || collisionShape) &&
+      !DECOR.test(label)
+    ) {
       if (!irregularWall) {
         const inset = collisionShape ? 0.55 : isBuilding ? 0.7 : 0.12;
         const block = footprint(box, inset);
