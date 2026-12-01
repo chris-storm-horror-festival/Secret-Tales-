@@ -69,7 +69,7 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
       <div
         className="map-select__backdrop"
         style={{
-          backgroundImage: `linear-gradient(90deg, rgba(11, 10, 9, .93), rgba(14, 13, 11, .83) 44%, rgba(10, 9, 8, .94)), url("${gameAsset("/images/background-secret-tales.jpg")}")`,
+          backgroundImage: `linear-gradient(90deg, rgba(11, 10, 9, .93), rgba(14, 13, 11, .83) 44%, rgba(10, 9, 8, .94)), url("${gameAsset("/images/background-secret-tales.webp")}")`,
         }}
         aria-hidden="true"
       />
