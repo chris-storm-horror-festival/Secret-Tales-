@@ -62,64 +62,72 @@ const EMPTY: Snapshot = {
 
 function TitleMenu({
   error,
-  onStart,
-  onChooseMap,
+  onNewGame,
   padOn,
 }: {
   error: string | null;
-  onStart: () => void;
-  onChooseMap: () => void;
+  onNewGame: () => void;
   padOn: boolean;
 }) {
-  const [sharp, setSharp] = useState(false);
-  const [panel, setPanel] = useState<"main" | "settings">("main");
+  const [panel, setPanel] = useState<"main" | "options" | "load" | "credits" | "exit">("main");
   const [index, setIndex] = useState(0);
   const [music, setMusic] = useState(musicLevelNow);
   const [effects, setEffects] = useState(sfxLevelNow);
   const [quiet, setQuiet] = useState(isMuted);
   const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
   const [draw, setDraw] = useState<DrawLevel>(drawLevel);
-  const [card, setCard] = useState<"off" | "flash" | "hold" | "out">("off");
-  const count = panel === "main" ? 3 : 6;
-  const cycleGfx = useCallback((dir: 1 | -1) => {
+  const menu = ["New Game", "Load", "Credits", "Options", "Exit"];
+
+  const changeMusic = (value: number) => {
+    const next = Math.min(1, Math.max(0, value));
+    setMusic(next);
+    setMusicLevel(next);
+  };
+  const changeEffects = (value: number) => {
+    const next = Math.min(1, Math.max(0, value));
+    setEffects(next);
+    setSfxLevel(next);
+  };
+  const cycleGfx = (dir: 1 | -1) => {
     const order: GfxLevel[] = ["low", "mid", "high"];
     setGfx((current) => {
       const next = order[(order.indexOf(current) + dir + order.length) % order.length];
       storeGfx(next);
       return next;
     });
-  }, []);
-
-  const cycleDraw = useCallback((dir: 1 | -1) => {
+  };
+  const cycleDraw = (dir: 1 | -1) => {
     const order: DrawLevel[] = ["low", "mid", "high"];
     setDraw((current) => {
       const next = order[(order.indexOf(current) + dir + order.length) % order.length];
       storeDraw(next);
       return next;
     });
-  }, []);
+  };
+  const closePanel = () => {
+    playClip("menuClose", 0.5);
+    setPanel("main");
+    setIndex(0);
+  };
+  const activate = (item: number) => {
+    unlockAudio();
+    playClip("menuClick", 0.55);
+    setIndex(item);
+    if (item === 0) {
+      playClip("menuOpen", 0.5);
+      onNewGame();
+    } else if (item === 1) setPanel("load");
+    else if (item === 2) setPanel("credits");
+    else if (item === 3) {
+      setPanel("options");
+      setIndex(0);
+    } else setPanel("exit");
+  };
 
   useEffect(() => {
     preloadSfx();
     preloadTitleSting();
   }, []);
-
-  const begin = useCallback(() => {
-    if (card !== "off") return;
-    unlockAudio();
-    setCard("flash");
-    const sting = playTitleSting();
-    window.setTimeout(() => setCard("hold"), 80);
-    const hold = new Promise<void>((resolve) => window.setTimeout(resolve, 2100));
-    void Promise.all([sting, hold]).then(() => {
-      setCard("out");
-      window.setTimeout(() => {
-        endTitleSting();
-        void startMusic();
-        onStart();
-      }, 480);
-    });
-  }, [card, onStart]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -133,155 +141,121 @@ function TitleMenu({
       if (!up && !down && !left && !right && !ok && !back) return;
       event.preventDefault();
       unlockAudio();
-      if (back && panel === "settings") {
-        playClip("menuClose", 0.5);
-        setPanel("main");
-        setIndex(2);
+
+      if (panel !== "main") {
+        if (back) {
+          closePanel();
+          return;
+        }
+        if (panel === "options" && (left || right)) {
+          playClip("menuClick", 0.35);
+          const step = right ? 0.05 : -0.05;
+          if (index === 0) changeMusic(music + step);
+          else if (index === 1) changeEffects(effects + step);
+          else if (index === 2) cycleGfx(right ? 1 : -1);
+          else if (index === 3) cycleDraw(right ? 1 : -1);
+          else if (index === 4) {
+            const next = !quiet;
+            setQuiet(next);
+            setMuted(next);
+          }
+          return;
+        }
+        if (up || down) {
+          const count = panel === "options" ? 6 : 1;
+          setIndex((value) => (value + (down ? 1 : count - 1)) % count);
+          playClip("menuClick", 0.35);
+          return;
+        }
+        if (ok && panel === "options" && index === 4) {
+          const next = !quiet;
+          setQuiet(next);
+          setMuted(next);
+        }
         return;
       }
       if (up || down) {
-        playClip("menuClick", 0.5);
-        setIndex((current) => (current + (down ? 1 : count - 1)) % count);
-        return;
-      }
-      if (panel === "settings" && (left || right)) {
-        playClip("menuClick", 0.4);
-        const step = right ? 0.05 : -0.05;
-        if (index === 0) {
-          const next = Math.min(1, Math.max(0, music + step));
-          setMusic(next);
-          setMusicLevel(next);
-        } else if (index === 1) {
-          const next = Math.min(1, Math.max(0, effects + step));
-          setEffects(next);
-          setSfxLevel(next);
-        } else if (index === 2) {
-          cycleGfx(right ? 1 : -1);
-        } else if (index === 3) {
-          cycleDraw(right ? 1 : -1);
-        }
-        return;
-      }
-      if (!ok) return;
-      if (panel === "main") {
-        if (index === 0) {
-          begin();
-        } else if (index === 1) {
-          onChooseMap();
-        } else if (index === 2) {
-          playClip("menuOpen", 0.5);
-          setPanel("settings");
-          setIndex(0);
-        }
-        return;
-      }
-      if (index === 4) {
-        const next = !quiet;
-        setQuiet(next);
-        setMuted(next);
-        if (!next) playClip("menuClick", 0.5);
-      } else if (index === 5) {
-        playClip("menuClose", 0.5);
-        setPanel("main");
-        setIndex(2);
-      }
+        setIndex((value) => (value + (down ? 1 : menu.length - 1)) % menu.length);
+        playClip("menuClick", 0.35);
+      } else if (ok) activate(index);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [begin, count, cycleDraw, cycleGfx, effects, index, music, onChooseMap, panel, quiet, ready]);
+  }, [panel, index, music, effects, quiet, onNewGame]);
 
-  const row = (n: number, text: string, onClick: () => void) => (
+  const menuButton = (label: string, n: number) => (
     <button
+      key={label}
       type="button"
-      data-testid={n === 0 && panel === "main" ? "start" : undefined}
       onMouseEnter={() => setIndex(n)}
-      onClick={() => {
-        setIndex(n);
-        onClick();
-      }}
-      className={`font-display text-xs font-bold tracking-[0.28em] [text-shadow:2px_2px_0_#000] sm:text-sm ${index === n ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+      onFocus={() => setIndex(n)}
+      onClick={() => activate(n)}
+      className={`w-full appearance-none border-0 bg-transparent px-3 py-1.5 text-center font-serif text-[21px] uppercase tracking-[0.13em] text-[#d5c8bb] transition hover:scale-[1.035] hover:text-[#fff1df] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#ff7b32] sm:text-[27px] ${index === n ? "text-[#fff1df] [text-shadow:0_0_5px_#fff,0_0_13px_#ff5a1d,0_2px_4px_#000]" : "[text-shadow:0_2px_3px_#000,0_0_8px_#000]"}`}
     >
-      {index === n ? "► " : ""}
-      {text}
+      {index === n ? "› " : ""}
+      {label}
+      {index === n ? <span className="mx-auto mt-1 block h-0.5 w-3/4 bg-gradient-to-r from-transparent via-[#ff7b32] to-transparent shadow-[0_0_9px_2px_rgba(255,77,22,.55)]" /> : null}
     </button>
   );
 
+  const panelShell = (title: string, children: ReactNode) => (
+    <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <section className="w-full max-w-[480px] border border-[#a65939]/80 bg-[rgba(19,9,8,.97)] px-6 py-6 text-center shadow-[0_0_28px_#000,inset_0_0_28px_rgba(104,35,20,.25)]">
+        <h2 className="mb-4 font-serif text-2xl tracking-[0.16em] text-[#e4cdb9] [text-shadow:0_0_12px_rgba(255,91,32,.45)]">{title}</h2>
+        {children}
+        <button type="button" onClick={closePanel} className="mt-5 border border-[#995036] bg-[#27110d] px-6 py-2 font-serif text-base tracking-widest text-[#e8d5c3] hover:bg-[#4a1b10]">Back</button>
+      </section>
+    </div>
+  );
+
   return (
-    <section className="absolute inset-0 z-50 overflow-hidden bg-black text-[#d7cbb8]">
-      <img src={MENU_POSTER} alt="" className="absolute inset-0 h-full w-full object-contain" />
-      <img
-        src={gameAsset("/start-menu.jpg")}
-        alt=""
-        onLoad={() => setSharp(true)}
-        className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-300 ${sharp ? "opacity-100" : "opacity-0"}`}
-      />
-      <div className="absolute inset-0 bg-black/25" />
-      <div className="relative flex h-full flex-col items-center justify-center px-4 text-center">
-        <h1 className="font-display text-3xl font-bold leading-tight tracking-[0.22em] text-[#efe6d6] [text-shadow:3px_3px_0_#000] sm:text-5xl">
-          SECRET OF
-          <br />
-          BERGHEIM
-        </h1>
-        {panel === "main" ? (
-          <div className="mt-8 flex flex-col items-center gap-3">
-            {row(0, "SPIEL STARTEN", () => {
-              begin();
-            })}
-            {row(1, "KARTE WÄHLEN", onChooseMap)}
-            {row(2, "EINSTELLUNGEN", () => {
-              unlockAudio();
-              playClip("menuOpen", 0.5);
-              setPanel("settings");
-              setIndex(0);
-            })}
-            <p className="font-display text-[10px] tracking-[0.22em] text-[#b7aa96]">
-              {error ?? (padOn ? "XBOX AKTIV · STICK · A" : "W S ODER PFEILE · ENTER")}
-            </p>
-          </div>
-        ) : (
-          <div className="mt-6 w-72 border border-[#efe6d6]/50 bg-black/75 px-4 py-4 text-left">
-            <p className="text-center font-display text-xs tracking-[0.32em] text-[#efe6d6]">EINSTELLUNGEN</p>
-            <div className="mt-4 flex flex-col gap-3">
-              {row(0, `MUSIK ${Math.round(music * 100)}%`, () => undefined)}
-              {row(1, `EFFEKTE ${Math.round(effects * 100)}%`, () => undefined)}
-              {row(2, `GRAFIK ${GFX_LABEL[gfx]}`, () => cycleGfx(1))}
-              {row(3, `RENDER ${DRAW_LABEL[draw]} ${draw === "low" ? "20M" : draw === "mid" ? "30M" : "42M"}`, () => cycleDraw(1))}
-              {row(4, quiet ? "TON AN" : "TON AUS", () => {
-                const next = !quiet;
-                setQuiet(next);
-                setMuted(next);
-                if (!next) {
-                  unlockAudio();
-                  playClip("menuClick", 0.5);
-                }
-              })}
-              {row(5, "ZURÜCK", () => {
-                playClip("menuClose", 0.5);
-                setPanel("main");
-                setIndex(2);
-              })}
-            </div>
-            <p className="mt-3 font-display text-[10px] leading-relaxed tracking-wide text-[#b7aa96]">
-              {padOn
-                ? "XBOX AKTIV. STICK bewegen, A bestätigen, B zurück. Links und rechts ändern Lautstärke und Grafik. Im Spiel: LS laufen, RS gucken, A untersuchen, Esc ist Menu."
-                : "A D ändert Lautstärke und Grafik. Niedrig fürs MacBook, Hoch für den iMac. Im Spiel: W vor, S zurück, A D drehen, E untersuchen, Shift laufen, Esc Pause."}
-            </p>
-          </div>
-        )}
-      </div>
-      {card !== "off" ? (
-        <div
-          className={`absolute inset-0 z-[80] flex items-center justify-center transition-opacity duration-500 ${card === "flash" ? "bg-white" : "bg-black"} ${card === "out" ? "opacity-0" : "opacity-100"}`}
-        >
-          {card === "hold" || card === "out" ? (
-            <h2 className="title-sting px-6 text-center font-display text-5xl font-bold leading-none tracking-[0.32em] text-[#efe6d6] sm:text-7xl">
-              SECRET OF
-              <br />
-              BERGHEIM
-            </h2>
-          ) : null}
-        </div>
+    <section
+      className="absolute inset-0 z-50 overflow-hidden bg-[#090606] text-[#d8c8b7]"
+      style={{
+        backgroundImage: `linear-gradient(180deg,rgba(0,0,0,.03),rgba(0,0,0,.08) 36%,rgba(0,0,0,.48)),url("${gameAsset("/images/background-secret-tales.jpg")}")`,
+        backgroundPosition: "center center",
+        backgroundSize: "cover",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_90px_#000] [background:radial-gradient(ellipse_at_center,transparent_35%,rgba(0,0,0,.48))]" />
+      {panel === "main" ? (
+        <>
+          <nav className="absolute left-1/2 top-[29%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
+            {menu.map(menuButton)}
+          </nav>
+          <p className="absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[11px] tracking-[0.12em] text-[#dac5b2]/65">
+            {error ?? (padOn ? "D-PAD / STICK TO SELECT · A TO CONFIRM" : "▲ / ▼ SELECT · ENTER CONFIRM")}
+          </p>
+        </>
       ) : null}
+      {panel === "options" ? panelShell("Options", (
+        <div className="text-left text-sm text-[#d5c5b5]">
+          <label className="mb-2 flex items-center justify-between gap-4">Music <strong>{Math.round(music * 100)}%</strong></label>
+          <input aria-label="Music volume" className="mb-4 w-full accent-[#d85b24]" type="range" min="0" max="100" step="1" value={Math.round(music * 100)} onChange={(event) => changeMusic(Number(event.currentTarget.value) / 100)} />
+          <label className="mb-2 flex items-center justify-between gap-4">Sound effects <strong>{Math.round(effects * 100)}%</strong></label>
+          <input aria-label="Sound effects volume" className="mb-4 w-full accent-[#d85b24]" type="range" min="0" max="100" step="1" value={Math.round(effects * 100)} onChange={(event) => changeEffects(Number(event.currentTarget.value) / 100)} />
+          <div className="my-3 flex items-center justify-between"><span>Graphics</span><button type="button" onClick={() => cycleGfx(1)} className="border border-[#70402d] px-3 py-1">{GFX_LABEL[gfx]}</button></div>
+          <div className="my-3 flex items-center justify-between"><span>Render distance</span><button type="button" onClick={() => cycleDraw(1)} className="border border-[#70402d] px-3 py-1">{DRAW_LABEL[draw]}</button></div>
+          <div className="my-3 flex items-center justify-between"><span>Sound</span><button type="button" onClick={() => { const next = !quiet; setQuiet(next); setMuted(next); if (!next) unlockAudio(); }} className="border border-[#70402d] px-3 py-1">{quiet ? "OFF" : "ON"}</button></div>
+          <button type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); else void document.exitFullscreen?.().catch(() => {}); }} className="mt-2 border border-[#995036] bg-[#27110d] px-6 py-2 font-serif text-base tracking-widest text-[#e8d5c3]">Toggle Fullscreen</button>
+          <p className="mt-3 text-xs text-[#bfae9f]">Volume settings are saved in this browser.</p>
+        </div>
+      )) : null}
+      {panel === "load" ? panelShell("Load Game", (
+        <p className="text-sm leading-relaxed text-[#c7b5a4]">No game save is connected yet. Start a new game to enter Bergheim or Katzenelnbogen.</p>
+      )) : null}
+      {panel === "credits" ? panelShell("Credits", (
+        <div className="space-y-2 text-sm leading-relaxed text-[#c7b5a4]">
+          <p><strong className="text-[#e4cdb9]">SECRET TALES</strong></p>
+          <p>An independent survival-horror adventure</p>
+          <p>Created by Chris Storm</p>
+          <p>© 2026</p>
+        </div>
+      )) : null}
+      {panel === "exit" ? panelShell("Exit", (
+        <p className="text-sm leading-relaxed text-[#c7b5a4]">You can close this browser tab to leave the game.</p>
+      )) : null}
     </section>
   );
 }
@@ -910,7 +884,7 @@ export function LastStop() {
                 ? "KATZENELNBOGEN DLC · TEST"
                 : playing || snap.phase === "beat"
                 ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}`
-                : "SECRET OF BERGHEIM"}
+                : "SECRET TALES"}
               {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
             </p>
             {loadedMap !== "katzenelnbogen" ? <Life life={snap.life} /> : null}
@@ -939,8 +913,7 @@ export function LastStop() {
       {snap.phase === "title" && gate === "menu" && !mapPickerOpen ? (
         <TitleMenu
           error={bootError}
-          onStart={startSelectedMap}
-          onChooseMap={() => setMapPickerOpen(true)}
+          onNewGame={() => setMapPickerOpen(true)}
           padOn={snap.padOn}
         />
       ) : null}
@@ -949,41 +922,35 @@ export function LastStop() {
       <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen"} />
 
       {snap.inv && snap.phase !== "title" ? (
-        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md border-2 border-[#7a1c1c] bg-[#120b0b] px-4 py-4 text-[#efe6d6]">
-            <p className="text-center font-display text-xs tracking-[0.42em]">INVENTAR</p>
-            <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
+          <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
+            <img src={gameAsset("/images/inventory-panel.png")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain" />
+            <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
               {snap.slots.map((item, index) => (
                 <button
                   key={index}
                   type="button"
+                  aria-label={`Inventory slot ${index + 1}`}
                   onClick={() => eng?.pickSlot(index)}
-                  className={`grid aspect-square place-items-center border-2 ${index === snap.slot ? "border-[#f0d2a0]" : "border-[#5a2424]"} bg-black`}
+                  className={`flex min-w-0 items-end justify-center border-2 p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e6d3c2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "border-[#ff7b32] bg-orange-500/10 shadow-[inset_0_0_18px_rgba(255,89,28,.25),0_0_12px_rgba(255,89,28,.55)]" : "border-transparent bg-black/10"}`}
                 >
-                  {item === "med" ? (
-                    <span className="grid h-14 w-10 place-items-center border border-[#d7cbb8] bg-[#1d3a28] font-display text-2xl font-bold text-[#f2f2f2]">+</span>
-                  ) : (
-                    <span className="font-display text-[10px] tracking-widest text-[#6a5c50]">LEER</span>
-                  )}
+                  {item === "med" ? <span className="mb-1 border border-[#d8c8b7] bg-[#1d3a28]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span> : <span className="mb-1 bg-black/70 px-2 py-1 text-[#a28d7c]">EMPTY</span>}
                 </button>
               ))}
             </div>
-            <div className="mt-4 border border-[#5a2424] px-3 py-3">
+            <div className="absolute left-[11%] right-[11%] top-[64%] flex h-[17%] items-center justify-center overflow-auto px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d8c6b5] [text-shadow:0_2px_4px_#000]">
               {snap.slots[snap.slot] === "med" ? (
-                <>
-                  <p className="font-display text-sm font-bold tracking-[0.22em] text-[#f0d2a0]">MEDIKIT</p>
-                  <p className="mt-2 text-sm leading-relaxed text-[#d7cbb8]">Verbandskasten. Gibt 30% Leben zurück. Danach ist er weg.</p>
-                  <button type="button" onClick={() => eng?.useItem()} className="mt-3 font-display text-xs font-bold tracking-[0.28em] text-[#f0d2a0]">
-                    ► BENUTZEN
-                  </button>
-                </>
+                <div>
+                  <p className="font-bold tracking-widest text-[#ffb47d]">MEDIKIT</p>
+                  <p>Bandage kit. Restores 30% health. The item is consumed after use.</p>
+                  <button type="button" onClick={() => eng?.useItem()} className="mt-2 border border-[#995036] bg-[#27110d] px-5 py-1.5 text-xs tracking-widest text-[#e8d5c3]">USE ITEM</button>
+                </div>
               ) : (
-                <p className="font-display text-xs tracking-[0.22em] text-[#8a7b6c]">Kein Gegenstand.</p>
+                <p>Empty inventory slot.</p>
               )}
             </div>
-            <p className="mt-3 text-center font-display text-[10px] tracking-[0.18em] text-[#b7aa96]">
-              {snap.padOn ? "LINKS RECHTS · A BENUTZEN · B ZU" : "A D WÄHLEN · ENTER BENUTZEN · I ZU"}
-            </p>
+            <button type="button" aria-label="Close inventory" onClick={() => eng?.toggleInv()} className="absolute right-[5%] top-[7%] h-[9%] w-[7%] cursor-pointer bg-transparent text-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff7b32]">Close</button>
+            <p className="absolute inset-x-0 bottom-[-22px] text-center font-serif text-[10px] tracking-widest text-[#d5c0ae]">LEFT / RIGHT SELECT · ENTER / E USE · ESC / I CLOSE</p>
           </div>
         </div>
       ) : null}
@@ -1269,16 +1236,16 @@ function MobileControls({
 }
 
 function Life({ life }: { life: number }) {
-  const color = lifeColor(life);
   const shown = Math.round(Math.max(0, Math.min(100, life)));
   return (
-    <div className="mt-1.5 flex items-center gap-2">
-      <div className="h-2.5 w-28 border border-paper/40 bg-black/70">
-        <div className="h-full" style={{ width: `${shown}%`, background: color }} />
+    <div className="mt-1.5 w-40 max-w-[42vw]">
+      <div className="relative w-full">
+        <img src={gameAsset("/images/health-bar.png")} alt="Health" className="block h-auto w-full" />
+        <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
+          <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
+        </div>
       </div>
-      <span className="font-display text-xs font-bold tracking-widest tabular-nums" style={{ color }}>
-        {shown}%
-      </span>
+      <span className="mt-[-2px] block text-right font-display text-[10px] font-bold tracking-widest text-[#f0c7a4] tabular-nums">{shown}%</span>
     </div>
   );
 }
