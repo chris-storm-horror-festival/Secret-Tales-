@@ -37,6 +37,8 @@ export type MapPack = {
   characterHeight?: number;
   characterOffsetY?: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** Outer edge of authored buildings, used for Chapter 2's fog boundary. */
+  boundaryBounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
   roof: { minX: number; maxX: number; minZ: number; maxZ: number; y: number } | null;
 };
 
