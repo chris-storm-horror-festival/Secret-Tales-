@@ -298,7 +298,6 @@ function TitleMenu({
         className="ps1-menu-background"
       />
       <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
-      <div className="ps1-menu-scanlines pointer-events-none absolute inset-0" />
       {panel === "main" ? (
         <>
           <nav className="absolute left-1/2 top-[31%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
@@ -744,6 +743,49 @@ export function LastStop() {
             characterId: "kiko",
             testMode: true,
           });
+          await paint("Monster aus Kapitel 1 laden", 96);
+          try {
+            const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+            const [modelBuf, idleBuf, walkBuf, hitBuf, randomBuf] = await Promise.all([
+              loadBuffer("/models/monster.fbx"),
+              loadBuffer("/models/monster-idle.fbx"),
+              loadBuffer("/models/monster-walk.fbx"),
+              loadBuffer("/models/monster-hit.fbx"),
+              loadBuffer("/models/monster-random.fbx"),
+            ]);
+            if (modelBuf && idleBuf && walkBuf && hitBuf && randomBuf && engine) {
+              const monster = new FBXLoader().parse(modelBuf, gameAsset("/models/"));
+              const texture = await loadImage("/models/MonsterPSX_Diffuse.png");
+              if (texture) {
+                const { Texture, SRGBColorSpace, NearestFilter } = await import("three");
+                const mapTexture = new Texture(texture);
+                mapTexture.needsUpdate = true;
+                mapTexture.colorSpace = SRGBColorSpace;
+                mapTexture.magFilter = NearestFilter;
+                mapTexture.minFilter = NearestFilter;
+                monster.traverse((object) => {
+                  const mesh = object as import("three").Mesh;
+                  if (!mesh.isMesh) return;
+                  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                  for (const material of materials) {
+                    if (!material) continue;
+                    const standard = material as import("three").MeshStandardMaterial;
+                    standard.map = mapTexture;
+                    standard.needsUpdate = true;
+                  }
+                });
+              }
+              engine.attachReaper(monster, idleBuf, walkBuf, hitBuf, randomBuf);
+            }
+          } catch (error) {
+            console.error("Kapitel-2-Monster konnte nicht geladen werden:", error);
+          }
+          try {
+            const kit = await loadModel(loader, "/models/medkit.glb", 96, 0);
+            if (engine) engine.attachMedkits(kit.scene);
+          } catch (error) {
+            console.error("Kapitel-2-Medipacks konnten nicht geladen werden:", error);
+          }
         } else {
           await paint("Bergheim laden", 4);
           const [
@@ -970,7 +1012,6 @@ export function LastStop() {
           padOn={snap.padOn}
         />
       ) : null}
-      <div className="vhs pointer-events-none absolute inset-0 z-20" aria-hidden />
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
         <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
