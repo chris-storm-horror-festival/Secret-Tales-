@@ -150,7 +150,7 @@ export type Snapshot = {
 
 const RADIUS = 0.34;
 const MAX_STEP_UP = 0.48;
-const MAX_STEP_DOWN = 1.1;
+const MAX_STEP_DOWN = 2.4;
 const MIN_GROUND_NORMAL_Y = 0.55;
 
 type Shot = {
@@ -1427,6 +1427,9 @@ export class NightEngine {
       if (normal.y < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
+      // The road and pavement in Chapter 2 have small authored height changes.
+      // Let the player step down from a curb/raised road edge instead of keeping
+      // the previous height and letting the feet clip into the asphalt.
       if (delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
       const distance = Math.abs(delta);
       if (distance >= bestDistance) continue;
