@@ -61,15 +61,11 @@ const EMPTY: Snapshot = {
 };
 
 function TitleMenu({
-  label,
-  ready,
   error,
   onStart,
   onChooseMap,
   padOn,
 }: {
-  label: string;
-  ready: boolean;
   error: string | null;
   onStart: () => void;
   onChooseMap: () => void;
@@ -109,7 +105,7 @@ function TitleMenu({
   }, []);
 
   const begin = useCallback(() => {
-    if (!ready || card !== "off") return;
+    if (card !== "off") return;
     unlockAudio();
     setCard("flash");
     const sting = playTitleSting();
@@ -123,7 +119,7 @@ function TitleMenu({
         onStart();
       }, 480);
     });
-  }, [card, onStart, ready]);
+  }, [card, onStart]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -228,7 +224,7 @@ function TitleMenu({
         </h1>
         {panel === "main" ? (
           <div className="mt-8 flex flex-col items-center gap-3">
-            {row(0, ready ? "SPIEL STARTEN" : label, () => {
+            {row(0, "SPIEL STARTEN", () => {
               begin();
             })}
             {row(1, "KARTE WÄHLEN", onChooseMap)}
@@ -529,16 +525,16 @@ export function LastStop() {
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("shelf");
+  const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("intro");
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId } | null>(null);
   const loadSequence = useRef(0);
   const wantsStart = useRef<boolean | null>(null);
-  const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "press" : current)), []);
+  const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "menu" : current)), []);
   const pressBoot = useCallback(() => {
     unlockAudio();
     playClip("menuClick", 0.7);
-    setGate("select");
+    setGate("menu");
   }, []);
 
   useEffect(() => {
@@ -940,8 +936,6 @@ export function LastStop() {
 
       {snap.phase === "title" && gate === "menu" && !mapPickerOpen ? (
         <TitleMenu
-          label={boot}
-          ready={ready}
           error={bootError}
           onStart={startSelectedMap}
           onChooseMap={() => setMapPickerOpen(true)}
