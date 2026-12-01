@@ -270,11 +270,21 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   // Give the single authored car a dedicated, reliable player blocker.
   // Some GLB exports put the collision marker on a parent Group while the
   // actual child meshes have generic names; the normal mesh-name pass misses it.
-  const carObject =
+  let carObject: THREE.Object3D | null =
     root.getObjectByName("Auto (Kollision)") ??
     root.getObjectByName("Auto") ??
     root.getObjectByName("Car") ??
     root.getObjectByName("Fahrzeug");
+  if (!carObject) {
+    root.traverse((object) => {
+      if (
+        !carObject &&
+        /(auto|car|fahrzeug).*(kollision|collision)|(kollision|collision).*(auto|car|fahrzeug)/i.test(object.name)
+      ) {
+        carObject = object;
+      }
+    });
+  }
   if (carObject) {
     carObject.updateWorldMatrix(true, true);
     const carBounds = new THREE.Box3().setFromObject(carObject);
