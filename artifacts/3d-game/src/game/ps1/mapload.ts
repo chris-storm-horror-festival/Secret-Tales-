@@ -30,6 +30,8 @@ export type MapPack = {
   areas: Record<AreaId, THREE.Object3D[]>;
   anchors: Anchors;
   spawn: { x: number; y?: number; z: number; yaw: number };
+  characterHeight?: number;
+  characterOffsetY?: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   roof: { minX: number; maxX: number; minZ: number; maxZ: number; y: number } | null;
 };
