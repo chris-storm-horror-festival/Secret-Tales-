@@ -1002,7 +1002,7 @@ export class NightEngine {
     this.mode = "none";
     this.clearCustomer();
     this.phase = keep ? "play" : "brief";
-    this.setPlayerPosition(this.spawnX, this.spawnZ, 0);
+    this.setPlayerPosition(this.spawnX, this.spawnZ, this.spawnY);
     this.marius.root.position.copy(this.player);
     this.marius.root.rotation.set(0, this.spawnYaw, 0);
     this.bodyYaw = this.spawnYaw;
