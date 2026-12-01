@@ -279,6 +279,7 @@ export function prepareMap(root: THREE.Object3D): MapPack {
   const blocks: Block[] = [];
   const streets: Block[] = [];
   const walkables: THREE.Object3D[] = [];
+  const occluders: THREE.Object3D[] = [];
   let roof: MapPack["roof"] = null;
   root.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -292,6 +293,13 @@ export function prepareMap(root: THREE.Object3D): MapPack {
     const wide = box.max.x - box.min.x;
     const deep = box.max.z - box.min.z;
     const shortSide = Math.min(wide, deep);
+    if (
+      height > 1.35 &&
+      /haus|house|building|wall|mauer|burg|castle|fence|gate|container|car|tunnel/i.test(lower) &&
+      !/shadow|schatten|leaf|leaves|grass|tree|plant|cable|wire|background/i.test(lower)
+    ) {
+      occluders.push(mesh);
+    }
     const lane = /road|straße|strasse|asphalt|fahrbahn/.test(lower);
     const ground = WALKABLE_SURFACE.test(lower);
     if (ground) walkables.push(mesh);
@@ -547,6 +555,7 @@ export function prepareMap(root: THREE.Object3D): MapPack {
     blocks,
     streets,
     walkables,
+    occluders,
     areas,
     anchors,
     spawn: { x: spawnX, z: spawnZ, yaw },
