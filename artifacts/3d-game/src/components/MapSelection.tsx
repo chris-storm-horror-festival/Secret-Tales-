@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, MapPin } from "lucide-react";
 import { gameAsset } from "@/game/assets";
 import "./map-selection.css";
@@ -11,6 +11,8 @@ type MapSelectionProps = {
   onStart: () => void;
   onBack: () => void;
   error?: string | null;
+  controllerManagedByEngine: boolean;
+  padOn: boolean;
 };
 
 const maps: Array<{
@@ -38,9 +40,84 @@ const maps: Array<{
   },
 ];
 
-export default function MapSelection({ selectedMap, onSelect, onStart, onBack, error }: MapSelectionProps) {
+export default function MapSelection({ selectedMap, onSelect, onStart, onBack, error, controllerManagedByEngine, padOn }: MapSelectionProps) {
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [gamepadDetected, setGamepadDetected] = useState(false);
+  const gamepadDetectedRef = useRef(false);
   const selected = maps.find((map) => map.id === selectedMap) ?? maps[0];
+
+  useEffect(() => {
+    if (controllerManagedByEngine) return;
+    let raf = 0;
+    let alive = true;
+    let previous = { left: false, right: false, up: false, down: false, a: false, b: false };
+
+    const tick = () => {
+      if (!alive) return;
+      let pad: Gamepad | null = null;
+      try {
+        const pads = navigator.getGamepads?.();
+        const connected = pads ? Array.from(pads).filter((item): item is Gamepad => Boolean(item?.connected)) : [];
+        pad =
+          connected.find((item) => /xbox|xinput|045e|microsoft/i.test(item.id)) ??
+          connected.find((item) => item.mapping === "standard") ??
+          connected[0] ??
+          null;
+      } catch {
+        pad = null;
+      }
+
+      const detected = Boolean(pad);
+      if (gamepadDetectedRef.current !== detected) {
+        gamepadDetectedRef.current = detected;
+        setGamepadDetected(detected);
+      }
+
+      if (pad) {
+        const pressed = (index: number) => {
+          const button = pad?.buttons[index];
+          return Boolean(button?.pressed) || (button?.value ?? 0) > 0.55;
+        };
+        const axis = (index: number) => pad?.axes[index] ?? 0;
+        const next = {
+          left: pressed(14) || axis(0) < -0.6,
+          right: pressed(15) || axis(0) > 0.6,
+          up: pressed(12) || axis(1) < -0.6,
+          down: pressed(13) || axis(1) > 0.6,
+          a: pressed(0),
+          b: pressed(1),
+        };
+        if ((next.left && !previous.left) || (next.up && !previous.up)) onSelect("bergheim");
+        else if ((next.right && !previous.right) || (next.down && !previous.down)) onSelect("katzenelnbogen");
+        if (next.a && !previous.a) onStart();
+        if (next.b && !previous.b) onBack();
+        previous = next;
+      } else {
+        previous = { left: false, right: false, up: false, down: false, a: false, b: false };
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    const onConnected = () => {
+      if (!gamepadDetectedRef.current) {
+        gamepadDetectedRef.current = true;
+        setGamepadDetected(true);
+      }
+    };
+    const onDisconnected = () => {
+      raf = window.requestAnimationFrame(tick);
+    };
+    window.addEventListener("gamepadconnected", onConnected);
+    window.addEventListener("gamepaddisconnected", onDisconnected);
+    raf = window.requestAnimationFrame(tick);
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("gamepadconnected", onConnected);
+      window.removeEventListener("gamepaddisconnected", onDisconnected);
+    };
+  }, [controllerManagedByEngine, onBack, onSelect, onStart]);
+
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -154,7 +231,7 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
 
         <footer className="map-select__bottom">
           <span>SECRET TALES · DEUTSCHLAND</span>
-          <span className="map-select__controls"><kbd>←</kbd><kbd>→</kbd> OR TAB TO SELECT <b>·</b> ENTER TO START</span>
+          <span className="map-select__controls">{padOn || gamepadDetected ? "GAMEPAD ERKANNT · STICK / D-PAD · A START · B ZURÜCK" : <><kbd>←</kbd><kbd>→</kbd> ODER TAB <b>·</b> ENTER START</>}</span>
           <span>WINTER ’98</span>
         </footer>
       </div>
