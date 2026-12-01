@@ -69,7 +69,7 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
       <div
         className="map-select__backdrop"
         style={{
-          backgroundImage: `linear-gradient(90deg, rgba(11, 10, 9, .93), rgba(14, 13, 11, .83) 44%, rgba(10, 9, 8, .94)), url("${gameAsset("/start-menu.jpg")}")`,
+          backgroundImage: `linear-gradient(90deg, rgba(11, 10, 9, .93), rgba(14, 13, 11, .83) 44%, rgba(10, 9, 8, .94)), url("${gameAsset("/images/background-secret-tales.jpg")}")`,
         }}
         aria-hidden="true"
       />
@@ -82,8 +82,8 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
             <span>ZURÜCK</span>
           </button>
           <div className="map-select__brand">
-            <span className="map-select__brand-kicker">SECRET OF</span>
-            <span className="map-select__brand-title">BERGHEIM</span>
+            <span className="map-select__brand-kicker">SECRET</span>
+            <span className="map-select__brand-title">TALES</span>
           </div>
           <span className="map-select__chapter">KAPITEL 01 <i aria-hidden="true" /></span>
         </header>
@@ -153,7 +153,7 @@ export default function MapSelection({ selectedMap, onSelect, onStart, onBack, e
         </main>
 
         <footer className="map-select__bottom">
-          <span>BERGHEIM, DEUTSCHLAND</span>
+          <span>SECRET TALES · DEUTSCHLAND</span>
           <span className="map-select__controls"><kbd>←</kbd><kbd>→</kbd> OR TAB TO SELECT <b>·</b> ENTER TO START</span>
           <span>WINTER ’98</span>
         </footer>
