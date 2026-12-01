@@ -466,7 +466,8 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     throw new Error("Das Kiko-Modell braucht je eine Geh- und Laufanimation.");
   }
 
-  model.scale.setScalar(2 / height);
+  // Keep the map at its authored scale; make only Kiko slightly taller.
+  model.scale.setScalar(2.2 / height);
   const bounds = new THREE.Box3().setFromObject(model);
   model.position.y -= bounds.min.y;
   model.updateMatrixWorld(true);
