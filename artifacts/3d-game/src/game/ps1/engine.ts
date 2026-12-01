@@ -1600,7 +1600,9 @@ export class NightEngine {
     } else {
       foe.lost += dt;
     }
-    foe.mode = brain.state === "hunt" ? "hunt" : foe.mode === "stun" ? "stun" : "stalk";
+    if (foe.mode !== "stun") {
+      foe.mode = brain.state === "hunt" ? "hunt" : "stalk";
+    }
 
     // Breathing/music still respond to what the player can see; enemy detection
     // is calculated independently using its own forward cone and world geometry.
