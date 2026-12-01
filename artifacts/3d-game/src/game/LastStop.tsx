@@ -195,7 +195,9 @@ function TitleMenu({
       }
     };
     const onDisconnected = () => {
-      raf = window.requestAnimationFrame(tick);
+      previous = { up: false, down: false, left: false, right: false, a: false, b: false };
+      gamepadDetectedRef.current = false;
+      setGamepadDetected(false);
     };
     window.addEventListener("gamepadconnected", onConnected);
     window.addEventListener("gamepaddisconnected", onDisconnected);
