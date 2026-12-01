@@ -619,12 +619,14 @@ export class NightEngine {
     }
     if (!this.testMode) this.buildWayfinder();
     this.indexSolids();
+    // Both chapters need the same collision-aware navigation grid. Chapter 2
+    // uses that grid for monster spawn/teleport points and its own medkit layout.
+    this.learnMap();
     if (!this.testMode) {
-      this.learnMap();
       this.seedFinds();
     } else {
       this.worldSpots = [];
-      this.kits = [];
+      this.seedChapterMedkits();
     }
 
     this.marius = makeActor(options.characterId ?? "marius");
@@ -1261,6 +1263,8 @@ export class NightEngine {
     this.enemyPerception.reset();
     this.enemyBrain.reset();
     this.combat.reset();
+    const initialX = this.testMode ? this.spawnX : -9.8;
+    const initialZ = this.testMode ? this.spawnZ : -186.2;
     this.reaper = {
       root,
       mixer,
@@ -1268,21 +1272,23 @@ export class NightEngine {
       walk,
       random,
       clip: "idle",
-      x: -9.8,
-      z: -186.2,
+      x: initialX,
+      z: initialZ,
       yaw: 0,
-      mode: "ambush",
+      // In Chapter 2 the monster starts hidden and uses the map's safe,
+      // collision-tested flank points to enter and reappear around the player.
+      mode: this.testMode ? "away" : "ambush",
       wp: 0,
       stuck: 0,
       search: 0,
-      lastX: -9.8,
-      lastZ: -186.2,
+      lastX: initialX,
+      lastZ: initialZ,
       noticed: false,
       hitWait: 0,
       searchWait: 0,
       lost: 0,
       stun: 0,
-      scare: 8,
+      scare: this.testMode ? 7 : 8,
       side: 1,
     };
   }
@@ -1895,6 +1901,39 @@ export class NightEngine {
       const at = this.settle(spot.x, spot.z);
       return { id: spot.id, x: at.x, z: at.z, taken: false, root: null };
     });
+  }
+
+  private seedChapterMedkits() {
+    const candidates = this.safeSpots.filter(
+      (spot) => Math.hypot(spot.x - this.spawnX, spot.z - this.spawnZ) > 14,
+    );
+    const selected: { x: number; z: number }[] = [];
+    const remaining = candidates.slice();
+    while (selected.length < 6 && remaining.length) {
+      let bestIndex = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const candidate = remaining[i];
+        const distances = [
+          Math.hypot(candidate.x - this.spawnX, candidate.z - this.spawnZ),
+          ...selected.map((spot) => Math.hypot(candidate.x - spot.x, candidate.z - spot.z)),
+        ];
+        const score = Math.min(...distances);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = i;
+        }
+      }
+      if (bestIndex < 0) break;
+      selected.push(remaining.splice(bestIndex, 1)[0]);
+    }
+    this.kits = selected.map((spot, index) => ({
+      id: `chapter2-kit-${index + 1}`,
+      x: spot.x,
+      z: spot.z,
+      taken: false,
+      root: null,
+    }));
   }
 
   attachMedkits(source: THREE.Object3D) {
