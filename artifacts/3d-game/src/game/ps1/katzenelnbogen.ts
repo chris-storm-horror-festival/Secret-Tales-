@@ -73,6 +73,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
 
   const walkables: THREE.Object3D[] = [];
   const roadSurfaces: THREE.Object3D[] = [];
+  const occluders: THREE.Object3D[] = [];
   const areas: MapPack["areas"] = { tank: [], city: [], camp: [] };
   const mapBounds = new THREE.Box3();
   const worldBox = new THREE.Box3();
@@ -154,6 +155,14 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const size = box.getSize(new THREE.Vector3());
     const geometryNameForWalkability = mesh.geometry?.name?.toLowerCase() ?? "";
     const objectLabel = `${name} ${geometryNameForWalkability}`;
+    if (
+      mesh.visible &&
+      size.y > 1.35 &&
+      /haus|house|building|wall|mauer|burg|castle|fence|gate|container|car|tunnel/i.test(objectLabel) &&
+      !/shadow|schatten|leaf|leaves|grass|tree|plant|cable|wire|background/i.test(objectLabel)
+    ) {
+      occluders.push(mesh);
+    }
     if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel) && !roadSurfaces.includes(mesh)) {
       roadSurfaces.push(mesh);
     }
@@ -267,6 +276,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     streets,
     walkables,
     roadSurfaces,
+    occluders,
     areas,
     anchors,
     spawn: { x: spawn.x, y: spawn.y, z: spawn.z, yaw },
