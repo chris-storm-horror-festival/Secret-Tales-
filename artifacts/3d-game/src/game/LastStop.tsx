@@ -64,13 +64,17 @@ function TitleMenu({
   error,
   onNewGame,
   padOn,
+  controllerManagedByEngine,
 }: {
   error: string | null;
   onNewGame: () => void;
   padOn: boolean;
+  controllerManagedByEngine: boolean;
 }) {
   const [panel, setPanel] = useState<"main" | "options" | "load" | "credits" | "exit">("main");
   const [index, setIndex] = useState(0);
+  const [gamepadDetected, setGamepadDetected] = useState(false);
+  const gamepadDetectedRef = useRef(false);
   const [music, setMusic] = useState(musicLevelNow);
   const [effects, setEffects] = useState(sfxLevelNow);
   const [quiet, setQuiet] = useState(isMuted);
@@ -128,6 +132,81 @@ function TitleMenu({
     preloadSfx();
     preloadTitleSting();
   }, []);
+
+  useEffect(() => {
+    if (controllerManagedByEngine) return;
+    let raf = 0;
+    let alive = true;
+    let previous = { up: false, down: false, left: false, right: false, a: false, b: false };
+
+    const tick = () => {
+      if (!alive) return;
+      let pad: Gamepad | null = null;
+      try {
+        const pads = navigator.getGamepads?.();
+        const connected = pads ? Array.from(pads).filter((item): item is Gamepad => Boolean(item?.connected)) : [];
+        pad =
+          connected.find((item) => /xbox|xinput|045e|microsoft/i.test(item.id)) ??
+          connected.find((item) => item.mapping === "standard") ??
+          connected[0] ??
+          null;
+      } catch {
+        pad = null;
+      }
+
+      const detected = Boolean(pad);
+      if (gamepadDetectedRef.current !== detected) {
+        gamepadDetectedRef.current = detected;
+        setGamepadDetected(detected);
+      }
+
+      if (pad) {
+        const pressed = (index: number) => {
+          const button = pad?.buttons[index];
+          return Boolean(button?.pressed) || (button?.value ?? 0) > 0.55;
+        };
+        const axis = (index: number) => pad?.axes[index] ?? 0;
+        const next = {
+          up: pressed(12) || axis(1) < -0.6,
+          down: pressed(13) || axis(1) > 0.6,
+          left: pressed(14) || axis(0) < -0.6,
+          right: pressed(15) || axis(0) > 0.6,
+          a: pressed(0),
+          b: pressed(1),
+        };
+        const dispatch = (code: string) => document.body.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+        if (next.up && !previous.up) dispatch("ArrowUp");
+        else if (next.down && !previous.down) dispatch("ArrowDown");
+        if (next.left && !previous.left) dispatch("ArrowLeft");
+        else if (next.right && !previous.right) dispatch("ArrowRight");
+        if (next.a && !previous.a) dispatch("Enter");
+        if (next.b && !previous.b) dispatch("Escape");
+        previous = next;
+      } else {
+        previous = { up: false, down: false, left: false, right: false, a: false, b: false };
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    const onConnected = () => {
+      if (!gamepadDetectedRef.current) {
+        gamepadDetectedRef.current = true;
+        setGamepadDetected(true);
+      }
+    };
+    const onDisconnected = () => {
+      raf = window.requestAnimationFrame(tick);
+    };
+    window.addEventListener("gamepadconnected", onConnected);
+    window.addEventListener("gamepaddisconnected", onDisconnected);
+    raf = window.requestAnimationFrame(tick);
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("gamepadconnected", onConnected);
+      window.removeEventListener("gamepaddisconnected", onDisconnected);
+    };
+  }, [controllerManagedByEngine]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -224,7 +303,7 @@ function TitleMenu({
             {menu.map(menuButton)}
           </nav>
           <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/65">
-            {error ?? (padOn ? "D-PAD / STICK TO SELECT · A TO CONFIRM" : "▲ / ▼ SELECT · ENTER CONFIRM")}
+            {error ?? (padOn || gamepadDetected ? "GAMEPAD ERKANNT · STICK / D-PAD · A BESTÄTIGEN" : "▲ / ▼ SELECT · ENTER CONFIRM")}
           </p>
         </>
       ) : null}
@@ -461,6 +540,9 @@ function BootScreen({
             <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
             <p className="mt-3 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-6xl">
               TALES
+            </p>
+            <p className="mt-8 font-display text-[11px] font-bold tracking-[0.28em] text-[#b7aa96] sm:text-xs">
+              (MIT GAMEPAD EMPFOHLEN)
             </p>
           </div>
         </div>
@@ -863,6 +945,8 @@ export function LastStop() {
           onStart={startSelectedMap}
           onBack={backFromMapPicker}
           error={bootError}
+          controllerManagedByEngine={ready}
+          padOn={snap.padOn}
         />
       ) : null}
       <div className="vhs pointer-events-none absolute inset-0 z-20" aria-hidden />
@@ -914,6 +998,7 @@ export function LastStop() {
           error={bootError}
           onNewGame={() => setMapPickerOpen(true)}
           padOn={snap.padOn}
+          controllerManagedByEngine={ready}
         />
       ) : null}
 
