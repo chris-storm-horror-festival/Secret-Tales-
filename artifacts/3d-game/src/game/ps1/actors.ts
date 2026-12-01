@@ -454,7 +454,7 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   gaitPose(actor, gait, actor.phase ?? 0);
 }
 
-export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[]) {
+export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
   const height = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
   if (!Number.isFinite(height) || height < 0.2) {
     throw new Error("Das Kiko-Modell hat keine gültige Körperhöhe.");
@@ -466,8 +466,11 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     throw new Error("Das Kiko-Modell braucht je eine Geh- und Laufanimation.");
   }
 
-  // Keep the map at its authored scale; make only Kiko slightly taller.
-  model.scale.setScalar(2.2 / height);
+  // Match the exact body height of the Kiko mannequin embedded in the map.
+  const fittedHeight = Number.isFinite(targetHeight) && targetHeight >= 1.8 && targetHeight <= 3.0
+    ? targetHeight
+    : 2.2;
+  model.scale.setScalar(fittedHeight / height);
   const bounds = new THREE.Box3().setFromObject(model);
   model.position.y -= bounds.min.y;
   model.updateMatrixWorld(true);
