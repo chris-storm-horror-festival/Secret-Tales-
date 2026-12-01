@@ -96,7 +96,6 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
   const occluders: THREE.Object3D[] = [];
   const areas: MapPack["areas"] = { tank: [], city: [], camp: [] };
   const mapBounds = new THREE.Box3();
-  const buildingBounds = new THREE.Box3();
   const worldBox = new THREE.Box3();
   const spawn = new THREE.Vector3(-179.98, 0, -56.38);
   const spawnRotation = new THREE.Quaternion();
@@ -245,7 +244,6 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const geometryName = mesh.geometry?.name?.toLowerCase() ?? "";
     const label = `${name} ${geometryName}`;
     const isBuilding = BUILDINGS.test(label) && size.x < 100 && size.z < 100 && height > 2;
-    if (isBuilding && !/kollision|collision/i.test(label)) buildingBounds.union(box);
     const isHardProp = HARD_PROP.test(label);
     const collisionShape = /kollision|collision/.test(label);
     const irregularWall = IRREGULAR_WALL.test(label);
@@ -345,14 +343,6 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       minZ: center.z - size.z / 2 - margin,
       maxZ: center.z + size.z / 2 + margin,
     },
-    boundaryBounds: buildingBounds.isEmpty()
-      ? undefined
-      : {
-          minX: buildingBounds.min.x,
-          maxX: buildingBounds.max.x,
-          minZ: buildingBounds.min.z,
-          maxZ: buildingBounds.max.z,
-        },
     roof: null,
   };
 }
