@@ -2467,12 +2467,11 @@ export class NightEngine {
       }
     }
     const solid = this.collide(px, pz);
-    const bounded = inBounds(solid.x, solid.z);
     if (this.testMode) {
       const margin = 1.6;
-      const bx = clamp(bounded.x, walk.minX + margin, walk.maxX - margin);
-      const bz = clamp(bounded.z, walk.minZ + margin, walk.maxZ - margin);
-      const hitBoundary = Math.abs(bx - bounded.x) > 0.001 || Math.abs(bz - bounded.z) > 0.001;
+      const bx = clamp(solid.x, walk.minX + margin, walk.maxX - margin);
+      const bz = clamp(solid.z, walk.minZ + margin, walk.maxZ - margin);
+      const hitBoundary = Math.abs(bx - solid.x) > 0.001 || Math.abs(bz - solid.z) > 0.001;
       if (hitBoundary && this.now >= this.fogBoundaryNotice) {
         this.fogBoundaryNotice = this.now + 3.5;
         this.hint("Hier fühle ich mich unwohl. Der Nebel ist zu dicht – ich komme nicht hindurch. Ich sollte umkehren.");
@@ -2481,6 +2480,7 @@ export class NightEngine {
       this.setPlayerPosition(bx, bz);
       return;
     }
+    const bounded = inBounds(solid.x, solid.z);
     this.setPlayerPosition(bounded.x, bounded.z);
   }
 
