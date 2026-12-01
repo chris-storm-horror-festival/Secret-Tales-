@@ -478,6 +478,7 @@ export class NightEngine {
   private waySign: THREE.Mesh | null = null;
   private wayLight: THREE.PointLight | null = null;
   private spawnX = -0.85;
+  private spawnY = 0;
   private spawnZ = 41.2;
   private spawnYaw = Math.PI;
   private anchors: Anchors | null = null;
@@ -560,6 +561,7 @@ export class NightEngine {
       walk.minZ = pack.bounds.minZ;
       walk.maxZ = pack.bounds.maxZ;
       this.spawnX = pack.spawn.x;
+      this.spawnY = pack.spawn.y ?? 0;
       this.spawnZ = pack.spawn.z;
       this.spawnYaw = pack.spawn.yaw;
       this.anchors = pack.anchors;
@@ -605,7 +607,7 @@ export class NightEngine {
     this.marius.root.add(this.torch);
     this.marius.root.add(this.torch.target);
     this.place(this.marius, this.spawnX, this.spawnZ, this.spawnYaw);
-    this.player.set(this.spawnX, this.groundHeightAt(this.spawnX, this.spawnZ, 0), this.spawnZ);
+    this.player.set(this.spawnX, this.groundHeightAt(this.spawnX, this.spawnZ, this.spawnY), this.spawnZ);
     this.marius.root.position.copy(this.player);
     this.bodyYaw = this.spawnYaw;
     this.cullFog();
@@ -804,7 +806,7 @@ export class NightEngine {
       getSpeed: () => this.speed,
       getPos: () => ({ x: this.player.x, z: this.player.z }),
       setPos: (x: number, z: number, yaw = this.bodyYaw) => {
-        this.setPlayerPosition(x, z, 0);
+        this.setPlayerPosition(x, z, this.player.y);
         this.bodyYaw = yaw;
         this.marius.root.rotation.y = yaw;
         this.camSettled = false;
@@ -934,7 +936,7 @@ export class NightEngine {
       this.clearCustomer();
       if (this.reaper) this.reaper.root.visible = false;
       this.phase = "play";
-      this.setPlayerPosition(this.spawnX, this.spawnZ, 0);
+      this.setPlayerPosition(this.spawnX, this.spawnZ, this.spawnY);
       this.marius.root.position.copy(this.player);
       this.marius.root.rotation.set(0, this.spawnYaw, 0);
       this.bodyYaw = this.spawnYaw;
@@ -1336,7 +1338,10 @@ export class NightEngine {
     if (!this.walkables.length) return currentY;
 
     this.groundRaycaster.near = 0;
-    this.groundRaycaster.far = MAX_STEP_UP + MAX_STEP_DOWN;
+    // Imported maps may place their spawn marker above the actual road surface.
+    // A small ray margin avoids missing a floor exactly at the step-down boundary.
+    const groundTolerance = 0.25;
+    this.groundRaycaster.far = MAX_STEP_UP + MAX_STEP_DOWN + groundTolerance;
     this.groundRaycaster.set(this.groundOrigin.set(x, currentY + MAX_STEP_UP, z), this.groundDown);
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
     let bestY = currentY;
@@ -1351,7 +1356,7 @@ export class NightEngine {
       if (normal.y < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
-      if (delta > MAX_STEP_UP || delta < -MAX_STEP_DOWN) continue;
+      if (delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
       const distance = Math.abs(delta);
       if (distance >= bestDistance) continue;
       bestDistance = distance;
@@ -1995,7 +2000,7 @@ export class NightEngine {
     this.blurb = null;
     this.reading = null;
     this.note = false;
-    this.setPlayerPosition(this.testMode ? this.spawnX : 0, this.testMode ? this.spawnZ : 6.6, 0);
+    this.setPlayerPosition(this.testMode ? this.spawnX : 0, this.testMode ? this.spawnZ : 6.6, this.testMode ? this.spawnY : 0);
     this.marius.root.position.copy(this.player);
     this.marius.root.rotation.set(0, this.testMode ? this.spawnYaw : 0, 0);
     this.camYaw = this.testMode ? this.spawnYaw + Math.PI : 0;
