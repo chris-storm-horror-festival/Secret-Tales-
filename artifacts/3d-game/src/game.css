@@ -372,3 +372,116 @@
   }
   .ps1-menu-scanlines { opacity: .1; }
 }
+
+
+/* Secret Tales chapter selector and options: same restrained PS1 menu language */
+.ps1-back-link {
+  border: 1px solid rgba(166, 89, 57, .5);
+  color: #cbb8a7;
+  background: rgba(0, 0, 0, .34);
+  -webkit-font-smoothing: none;
+  text-shadow: 0 1px 3px #000;
+}
+.ps1-back-link:hover,
+.ps1-back-link:focus-visible {
+  border-color: #b65b35;
+  color: #fff0dd;
+  outline: 1px solid rgba(255, 123, 50, .55);
+}
+.ps1-chapter-choice {
+  min-height: 54px;
+  color: #d5c8bb;
+  font-weight: 400;
+  line-height: 1.12;
+  text-shadow: 0 2px 3px #000, 0 0 8px #000;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: grayscale;
+}
+.ps1-chapter-choice:hover,
+.ps1-chapter-choice:focus-visible,
+.ps1-chapter-choice.is-selected {
+  color: #fff1df;
+  text-shadow: 0 0 4px #fff, 0 0 10px #ff5a1d, 0 2px 4px #000;
+  outline: none;
+}
+.ps1-menu-action,
+.ps1-panel-button,
+.ps1-option-value {
+  border: 1px solid rgba(166, 89, 57, .75);
+  background: rgba(25, 10, 7, .82);
+  color: #e8d5c3;
+  box-shadow: inset 0 0 12px rgba(104, 35, 20, .16), 0 2px 6px #000;
+  -webkit-font-smoothing: none;
+  text-shadow: 0 1px 3px #000;
+}
+.ps1-menu-action:hover,
+.ps1-menu-action:focus-visible,
+.ps1-panel-button:hover,
+.ps1-panel-button:focus-visible,
+.ps1-option-value:hover,
+.ps1-option-value:focus-visible {
+  border-color: #e36a36;
+  color: #fff1df;
+  outline: 1px solid rgba(255, 123, 50, .4);
+}
+.ps1-panel-overlay {
+  background: rgba(0, 0, 0, .84);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.ps1-panel-box {
+  max-height: 90svh;
+  overflow-y: auto;
+  border: 1px solid rgba(166, 89, 57, .8);
+  border-radius: 0;
+  background:
+    linear-gradient(rgba(7, 5, 5, .96), rgba(13, 7, 6, .98)),
+    repeating-linear-gradient(to bottom, transparent 0, transparent 2px, rgba(0,0,0,.12) 2px, rgba(0,0,0,.12) 3px);
+  box-shadow: 0 0 32px #000, inset 0 0 26px rgba(104, 35, 20, .22);
+}
+.ps1-panel-box h2 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 19px;
+  font-weight: 400;
+  -webkit-font-smoothing: none;
+}
+.ps1-options {
+  font-family: Georgia, "Times New Roman", serif;
+  -webkit-font-smoothing: none;
+}
+.ps1-option-row {
+  min-height: 28px;
+  border-bottom: 1px solid rgba(166, 89, 57, .24);
+  padding-bottom: 6px;
+  color: #cbbbaf;
+}
+.ps1-option-row strong {
+  color: #f0c2a4;
+  font-variant-numeric: tabular-nums;
+}
+.ps1-option-value {
+  min-width: 82px;
+  padding: 5px 9px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 11px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.ps1-range {
+  height: 13px;
+  accent-color: #d85b24;
+  cursor: pointer;
+}
+.ps1-options button,
+.ps1-options input {
+  border-radius: 0;
+}
+@media (max-width: 760px) {
+  .ps1-panel-box {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .ps1-chapter-choice {
+    min-height: 60px;
+  }
+}
