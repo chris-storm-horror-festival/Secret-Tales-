@@ -212,7 +212,7 @@ function TitleMenu({
     <section
       className="absolute inset-0 z-50 overflow-hidden bg-[#090606] text-[#d8c8b7]"
       style={{
-        backgroundImage: `linear-gradient(180deg,rgba(0,0,0,.03),rgba(0,0,0,.08) 36%,rgba(0,0,0,.48)),url("${gameAsset("/images/background-secret-tales.jpg")}")`,
+        backgroundImage: `linear-gradient(180deg,rgba(0,0,0,.03),rgba(0,0,0,.08) 36%,rgba(0,0,0,.48)),url("${gameAsset("/images/background-secret-tales.webp")}")`,
         backgroundPosition: "center center",
         backgroundSize: "cover",
         backgroundRepeat: "no-repeat",
@@ -459,9 +459,9 @@ function BootScreen({
       {gate === "intro" && frame === "title" ? (
         <div className="grid h-full place-items-center">
           <div className="text-center">
-            <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET OF</p>
+            <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
             <p className="mt-3 font-display text-5xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-7xl">
-              BERGHEIM
+              TALES
             </p>
           </div>
         </div>
@@ -881,13 +881,13 @@ export function LastStop() {
             </p>
             <p className="font-display text-xs tracking-widest text-muted tabular-nums">
               {loadedMap === "katzenelnbogen"
-                ? "KATZENELNBOGEN DLC · TEST"
+                ? "SECRET TALES · KATZENELNBOGEN"
                 : playing || snap.phase === "beat"
                 ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}`
                 : "SECRET TALES"}
               {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
             </p>
-            {loadedMap !== "katzenelnbogen" ? <Life life={snap.life} /> : null}
+            <Life life={snap.life} />
           </div>
         </div>
         <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
@@ -924,7 +924,7 @@ export function LastStop() {
       {snap.inv && snap.phase !== "title" ? (
         <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
           <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.png")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain" />
+            <img src={gameAsset("/images/inventory-panel.webp")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain" />
             <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
               {snap.slots.map((item, index) => (
                 <button
@@ -1240,7 +1240,7 @@ function Life({ life }: { life: number }) {
   return (
     <div className="mt-1.5 w-40 max-w-[42vw]">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.png")} alt="Health" className="block h-auto w-full" />
+        <img src={gameAsset("/images/health-bar.webp")} alt="Health" className="block h-auto w-full" />
         <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
           <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
         </div>
