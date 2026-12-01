@@ -481,6 +481,7 @@ export class NightEngine {
   private spawnY = 0;
   private spawnZ = 41.2;
   private spawnYaw = Math.PI;
+  private characterOffsetY = 0;
   private anchors: Anchors | null = null;
   private night = 1;
   private cash = 0;
@@ -564,6 +565,7 @@ export class NightEngine {
       this.spawnY = pack.spawn.y ?? 0;
       this.spawnZ = pack.spawn.z;
       this.spawnYaw = pack.spawn.yaw;
+      this.characterOffsetY = pack.characterOffsetY ?? 0;
       this.anchors = pack.anchors;
       this.fluor.position.set(BLEND_LIGHTS[0].x, BLEND_LIGHTS[0].y, BLEND_LIGHTS[0].z);
       this.fluor.color.setHex(BLEND_LIGHTS[0].color);
@@ -608,7 +610,7 @@ export class NightEngine {
     this.marius.root.add(this.torch.target);
     this.place(this.marius, this.spawnX, this.spawnZ, this.spawnYaw);
     this.player.set(this.spawnX, this.groundHeightAt(this.spawnX, this.spawnZ, this.spawnY), this.spawnZ);
-    this.marius.root.position.copy(this.player);
+    this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
     this.bodyYaw = this.spawnYaw;
     this.cullFog();
 
@@ -937,7 +939,7 @@ export class NightEngine {
       if (this.reaper) this.reaper.root.visible = false;
       this.phase = "play";
       this.setPlayerPosition(this.spawnX, this.spawnZ, this.spawnY);
-      this.marius.root.position.copy(this.player);
+      this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
       this.marius.root.rotation.set(0, this.spawnYaw, 0);
       this.bodyYaw = this.spawnYaw;
       this.heading = this.spawnYaw + Math.PI;
@@ -1003,7 +1005,7 @@ export class NightEngine {
     this.clearCustomer();
     this.phase = keep ? "play" : "brief";
     this.setPlayerPosition(this.spawnX, this.spawnZ, this.spawnY);
-    this.marius.root.position.copy(this.player);
+    this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
     this.marius.root.rotation.set(0, this.spawnYaw, 0);
     this.bodyYaw = this.spawnYaw;
     this.lookYaw = 0;
@@ -1368,7 +1370,7 @@ export class NightEngine {
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
     this.player.set(x, this.groundHeightAt(x, z, currentY), z);
-    this.marius.root.position.copy(this.player);
+    this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
   }
 
   private nearSolids: Block[] = [];
@@ -2001,7 +2003,7 @@ export class NightEngine {
     this.reading = null;
     this.note = false;
     this.setPlayerPosition(this.testMode ? this.spawnX : 0, this.testMode ? this.spawnZ : 6.6, this.testMode ? this.spawnY : 0);
-    this.marius.root.position.copy(this.player);
+    this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
     this.marius.root.rotation.set(0, this.testMode ? this.spawnYaw : 0, 0);
     this.camYaw = this.testMode ? this.spawnYaw + Math.PI : 0;
     this.bodyYaw = this.testMode ? this.spawnYaw : 0;
@@ -2490,8 +2492,9 @@ export class NightEngine {
     const orbit = this.bodyYaw + Math.PI + this.lookYaw;
     const side = this.bodyYaw + this.lookYaw;
     const horiz = 3.4 * Math.cos(this.pitch);
-    const vert = this.player.y + 1.55 + 1.55 * Math.sin(this.pitch);
-    const targetHeight = this.player.y + 1.3;
+    const actorBaseY = this.player.y + this.characterOffsetY;
+    const vert = actorBaseY + 1.55 + 1.55 * Math.sin(this.pitch);
+    const targetHeight = actorBaseY + 1.3;
     const aimed = this.clipCamera(
       this.player.x,
       this.player.z,
