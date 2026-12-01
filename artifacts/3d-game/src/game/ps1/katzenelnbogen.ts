@@ -206,7 +206,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     walkables,
     areas,
     anchors,
-    spawn: { x: spawn.x, z: spawn.z, yaw },
+    spawn: { x: spawn.x, y: spawn.y, z: spawn.z, yaw },
     bounds: {
       minX: center.x - size.x / 2 - margin,
       maxX: center.x + size.x / 2 + margin,
