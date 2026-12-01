@@ -190,8 +190,11 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     ) {
       occluders.push(mesh);
     }
-    if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel) && !roadSurfaces.includes(mesh)) {
-      roadSurfaces.push(mesh);
+    if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel)) {
+      if (!roadSurfaces.includes(mesh)) roadSurfaces.push(mesh);
+      // Road meshes are always valid ground, even when their Blender object
+      // name does not match the broader walkable-surface classifier.
+      if (!walkables.includes(mesh)) walkables.push(mesh);
     }
     const isNamedStair = STAIR_SURFACE.test(objectLabel);
     const genericWalkable =
