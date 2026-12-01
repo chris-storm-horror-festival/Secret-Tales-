@@ -520,6 +520,7 @@ export class NightEngine {
   private performanceLocked = false;
   private fogBoundaryNotice = 0;
   private boundaryFog: THREE.Group | null = null;
+  private chapterBoundary: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -584,7 +585,19 @@ export class NightEngine {
       this.areas = pack.areas;
       this.indexProps();
       this.scene.add(pack.group);
-      if (this.testMode) this.buildChapterBoundaryFog(pack.bounds);
+      if (this.testMode) {
+        const buildings = pack.boundaryBounds;
+        if (buildings) {
+          const margin = 4.5;
+          this.chapterBoundary = {
+            minX: buildings.minX - margin,
+            maxX: buildings.maxX + margin,
+            minZ: buildings.minZ - margin,
+            maxZ: buildings.maxZ + margin,
+          };
+          this.buildChapterBoundaryFog(this.chapterBoundary);
+        }
+      }
       SHOTS = shotsFor(pack.anchors);
       walk.minX = pack.bounds.minX;
       walk.maxX = pack.bounds.maxX;
@@ -2468,9 +2481,14 @@ export class NightEngine {
     }
     const solid = this.collide(px, pz);
     if (this.testMode) {
-      const margin = 1.6;
-      const bx = clamp(solid.x, walk.minX + margin, walk.maxX - margin);
-      const bz = clamp(solid.z, walk.minZ + margin, walk.maxZ - margin);
+      const boundary = this.chapterBoundary;
+      const margin = 1.0;
+      const bx = boundary
+        ? clamp(solid.x, boundary.minX + margin, boundary.maxX - margin)
+        : solid.x;
+      const bz = boundary
+        ? clamp(solid.z, boundary.minZ + margin, boundary.maxZ - margin)
+        : solid.z;
       const hitBoundary = Math.abs(bx - solid.x) > 0.001 || Math.abs(bz - solid.z) > 0.001;
       if (hitBoundary && this.now >= this.fogBoundaryNotice) {
         this.fogBoundaryNotice = this.now + 3.5;
