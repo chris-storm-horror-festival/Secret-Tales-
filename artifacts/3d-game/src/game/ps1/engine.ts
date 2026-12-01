@@ -2397,23 +2397,23 @@ export class NightEngine {
       side: THREE.DoubleSide,
       fog: true,
     });
-    const addWall = (w: number, d: number, x: number, z: number) => {
+    const addWall = (w: number, x: number, z: number, alongZ = false) => {
       for (let layer = 0; layer < 3; layer++) {
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, height), material.clone());
         mesh.position.set(x, height * 0.5, z);
-        mesh.rotation.y = d > w ? Math.PI / 2 : 0;
-        mesh.position.x += d > w ? (layer - 1) * 1.2 : 0;
-        mesh.position.z += d > w ? 0 : (layer - 1) * 1.2;
+        mesh.rotation.y = alongZ ? Math.PI / 2 : 0;
+        mesh.position.x += alongZ ? (layer - 1) * 1.2 : 0;
+        mesh.position.z += alongZ ? 0 : (layer - 1) * 1.2;
         (mesh.material as THREE.MeshBasicMaterial).opacity = 0.24 + layer * 0.06;
         mesh.renderOrder = 3 + layer;
         mesh.frustumCulled = false;
         group.add(mesh);
       }
     };
-    addWall(depth, 0, (bounds.minX + bounds.maxX) / 2, bounds.minZ);
-    addWall(depth, 0, (bounds.minX + bounds.maxX) / 2, bounds.maxZ);
-    addWall(width, 0, bounds.minX, (bounds.minZ + bounds.maxZ) / 2);
-    addWall(width, 0, bounds.maxX, (bounds.minZ + bounds.maxZ) / 2);
+    addWall(width, (bounds.minX + bounds.maxX) / 2, bounds.minZ);
+    addWall(width, (bounds.minX + bounds.maxX) / 2, bounds.maxZ);
+    addWall(depth, bounds.minX, (bounds.minZ + bounds.maxZ) / 2, true);
+    addWall(depth, bounds.maxX, (bounds.minZ + bounds.maxZ) / 2, true);
     this.scene.add(group);
     this.boundaryFog = group;
   }
