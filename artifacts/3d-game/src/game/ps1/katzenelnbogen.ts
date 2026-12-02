@@ -159,8 +159,21 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       if (childBox.isEmpty()) return;
       const childSize = childBox.getSize(new THREE.Vector3());
       if (childSize.y <= 1.1) return;
-      const block = footprint(childBox, 0.45);
-      if (block) blocks.push(block);
+      const structuralChild =
+        /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
+      if (structuralChild) {
+        childMesh.visible = true;
+        const exactWalls = wallCollision(childMesh);
+        if (exactWalls.length) {
+          blocks.push(...exactWalls);
+        } else if (Math.max(childSize.x, childSize.z) <= 8) {
+          const smallBlock = footprint(childBox, 0.18);
+          if (smallBlock) blocks.push(smallBlock);
+        }
+      } else {
+        const block = footprint(childBox, 0.45);
+        if (block) blocks.push(block);
+      }
     });
   });
 
