@@ -149,7 +149,7 @@ export type Snapshot = {
 };
 
 const RADIUS = 0.34;
-const MAX_STEP_UP = 0.48;
+const MAX_STEP_UP = 0.85;
 const MAX_STEP_DOWN = 2.4;
 const MIN_GROUND_NORMAL_Y = 0.55;
 
@@ -1417,6 +1417,8 @@ export class NightEngine {
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
     let bestY = currentY;
     let bestDistance = Infinity;
+    let climbY: number | null = null;
+    const climbablePattern = /treppe|treppen|stair|step|ramp|platform|podest|anhöhe|anhohe/i;
 
     for (const hit of hits) {
       if (!hit.face) continue;
@@ -1427,17 +1429,27 @@ export class NightEngine {
       if (normal.y < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
-      // The road and pavement in Chapter 2 have small authored height changes.
-      // Let the player step down from a curb/raised road edge instead of keeping
-      // the previous height and letting the feet clip into the asphalt.
+      // Roads and marked stairs/platforms are authored walking surfaces.
+      // Allow a higher step-up threshold for these surfaces so Kiko can climb
+      // the V5 stairs and raised ground rather than passing through their treads.
       if (delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
+
+      const geometryName = (hit.object as THREE.Mesh).geometry?.name ?? "";
+      const authoredClimbable = climbablePattern.test(`${hit.object.name} ${geometryName}`);
+      if (authoredClimbable && delta > 0.04) {
+        climbY = climbY === null ? hit.point.y : Math.max(climbY, hit.point.y);
+        continue;
+      }
+
       const distance = Math.abs(delta);
       if (distance >= bestDistance) continue;
       bestDistance = distance;
       bestY = hit.point.y;
     }
 
-    return bestY;
+    // Prefer the next tread/raised platform when one is directly underneath
+    // Kiko; otherwise retain the nearest valid floor below or at his feet.
+    return climbY === null ? bestY : Math.max(climbY, bestY);
   }
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
