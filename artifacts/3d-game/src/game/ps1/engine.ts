@@ -1499,7 +1499,63 @@ export class NightEngine {
     const pfz = Math.cos(this.bodyYaw);
     let spot = this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
     if (!spot) spot = this.flankSpot(-pfx * 4.2, -pfz * 4.2, false);
-    if (!spot) return false;
+
+    // V5 may have wider authored collision footprints than the previous map.
+    // The old off-road-only search could therefore reject every spawn point,
+    // leaving the Reaper hidden forever. First retry nearby learned safe spots
+    // without requiring them to be off-road, while still checking collisions.
+    if (!spot) {
+      const px = this.player.x;
+      const pz = this.player.z;
+      const candidates = this.safeSpots
+        .map((candidate) => ({
+          x: candidate.x,
+          z: candidate.z,
+          distance: Math.hypot(candidate.x - px, candidate.z - pz),
+        }))
+        .filter((candidate) => candidate.distance >= 4 && candidate.distance <= 12)
+        .sort((a, b) => a.distance - b.distance);
+      for (const candidate of candidates) {
+        const resolved = this.collide(candidate.x, candidate.z);
+        if (Math.hypot(resolved.x - candidate.x, resolved.z - candidate.z) <= 0.6) {
+          spot = { x: resolved.x, z: resolved.z };
+          break;
+        }
+      }
+    }
+
+    // Final fallback: scan a ring around Kiko. Unlike flankSpot, this also
+    // accepts a clear road position. The monster must never remain invisible
+    // just because a map's road/collision labels differ from the old version.
+    if (!spot) {
+      const base = Math.atan2(-pfx, -pfz);
+      for (const distance of [4.8, 6.2, 7.8, 9.5, 11]) {
+        for (let i = 0; i < 32; i++) {
+          const angle = base + (i / 32) * Math.PI * 2;
+          const x = this.player.x + Math.sin(angle) * distance;
+          const z = this.player.z + Math.cos(angle) * distance;
+          const resolved = this.collide(x, z);
+          if (
+            Math.hypot(resolved.x - x, resolved.z - z) <= 0.55 &&
+            Math.hypot(resolved.x - this.player.x, resolved.z - this.player.z) >= 3.8
+          ) {
+            spot = { x: resolved.x, z: resolved.z };
+            break;
+          }
+        }
+        if (spot) break;
+      }
+    }
+
+    // Keep a last-resort spawn so a bad collision layout cannot permanently
+    // suppress the enemy. collide() pushes it out of any nearby blocker.
+    if (!spot) {
+      const x = this.player.x - pfx * 5.5;
+      const z = this.player.z - pfz * 5.5;
+      const resolved = this.collide(x, z);
+      spot = { x: resolved.x, z: resolved.z };
+    }
+
     this.enemyPerception.reset();
     this.enemyBrain.reset();
     this.combat.reset();
@@ -1507,7 +1563,8 @@ export class NightEngine {
     foe.z = spot.z;
     foe.yaw = Math.atan2(this.player.x - spot.x, this.player.z - spot.z);
     foe.root.visible = !hidden;
-    foe.root.position.set(spot.x, foe.root.position.y, spot.z);
+    const groundY = this.groundHeightAt(spot.x, spot.z, this.player.y);
+    foe.root.position.set(spot.x, groundY + 0.02, spot.z);
     foe.root.rotation.y = foe.yaw;
     foe.mode = "hunt";
     foe.stuck = 0;
