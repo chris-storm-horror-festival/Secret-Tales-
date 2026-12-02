@@ -1050,9 +1050,7 @@ export function LastStop() {
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
         {loadedMap === "katzenelnbogen" ? (
-          <div className="bg-asphalt/65">
-            <Life life={snap.life} />
-          </div>
+          <Life life={snap.life} />
         ) : (
           <>
             <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
