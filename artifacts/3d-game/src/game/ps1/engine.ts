@@ -390,7 +390,15 @@ export class NightEngine {
   private reach = 30;
   private cullAcc = 0;
   private rainLive = 860;
-  private props: Record<AreaId, { mesh: THREE.Object3D; minX: number; maxX: number; minZ: number; maxZ: number }[]> = {
+  private props: Record<AreaId, {
+    mesh: THREE.Object3D;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    targetOpacity: number;
+    fadeMaterials: { material: THREE.Material; baseOpacity: number }[];
+  }[]> = {
     tank: [],
     city: [],
     camp: [],
@@ -3060,7 +3068,28 @@ export class NightEngine {
             }
           }
         }
-        list.push({ mesh, minX, maxX, minZ, maxZ });
+        // Clone materials per prop so fading one building never changes another
+        // object that shares the same GLTF material.
+        const fadeMaterials: { material: THREE.Material; baseOpacity: number }[] = [];
+        mesh.traverse((node) => {
+          const part = node as THREE.Mesh;
+          if (!part.isMesh || !part.material) return;
+          const source = Array.isArray(part.material) ? part.material : [part.material];
+          const clones = source.map((material) => {
+            const clone = material.clone();
+            const baseOpacity = "opacity" in clone ? Number((clone as THREE.Material & { opacity: number }).opacity) : 1;
+            if ("transparent" in clone) {
+              const standard = clone as THREE.Material & { transparent: boolean; opacity: number; depthWrite: boolean };
+              standard.transparent = true;
+              standard.depthWrite = baseOpacity >= 0.999;
+            }
+            fadeMaterials.push({ material: clone, baseOpacity });
+            return clone;
+          });
+          part.material = Array.isArray(part.material) ? clones : clones[0];
+        });
+        mesh.visible = false;
+        list.push({ mesh, minX, maxX, minZ, maxZ, targetOpacity: 0, fadeMaterials });
       }
     }
   }
@@ -3068,20 +3097,45 @@ export class NightEngine {
   private cullFog() {
     const px = this.player.x;
     const pz = this.player.z;
-    const show = this.reach;
-    const hide = this.reach + 6;
+    const show = Math.max(8, this.reach - 7);
+    const hide = this.reach + 3;
     for (const id of ["tank", "city", "camp"] as const) {
       const list = this.props[id];
-      for (let i = 0; i < list.length; i++) {
-        const prop = list[i];
+      for (const prop of list) {
         const dx = px < prop.minX ? prop.minX - px : px > prop.maxX ? px - prop.maxX : 0;
         const dz = pz < prop.minZ ? prop.minZ - pz : pz > prop.maxZ ? pz - prop.maxZ : 0;
         const near = dx * dx + dz * dz;
-        if (prop.mesh.visible) {
-          if (near > hide * hide) prop.mesh.visible = false;
-        } else if (near <= show * show) {
+        // Start fading buildings in well before the hard fog edge; fade them out
+        // again only after they have moved safely behind it.
+        if (near <= show * show) {
+          prop.targetOpacity = 1;
+          prop.mesh.visible = true;
+        } else if (near >= hide * hide) {
+          prop.targetOpacity = 0;
           prop.mesh.visible = true;
         }
+      }
+    }
+  }
+
+  private fadeAreaProps(dt: number) {
+    const fadeSpeed = 0.48; // seconds to dissolve through the fog, not pop in
+    for (const id of ["tank", "city", "camp"] as const) {
+      for (const prop of this.props[id]) {
+        const current = prop.fadeMaterials[0]?.material
+          ? Number((prop.fadeMaterials[0].material as THREE.Material & { opacity: number }).opacity) /
+            Math.max(0.001, prop.fadeMaterials[0].baseOpacity)
+          : (prop.mesh.visible ? 1 : 0);
+        const next = prop.targetOpacity > current
+          ? Math.min(prop.targetOpacity, current + dt / fadeSpeed)
+          : Math.max(prop.targetOpacity, current - dt / fadeSpeed);
+        for (const entry of prop.fadeMaterials) {
+          const material = entry.material as THREE.Material & { opacity: number; depthWrite: boolean };
+          material.opacity = entry.baseOpacity * next;
+          material.depthWrite = next >= 0.98 && entry.baseOpacity >= 0.999;
+        }
+        if (next <= 0.001 && prop.targetOpacity === 0) prop.mesh.visible = false;
+        else if (next > 0.001) prop.mesh.visible = true;
       }
     }
   }
@@ -3185,6 +3239,7 @@ export class NightEngine {
         this.cullFog();
       }
     }
+    this.fadeAreaProps(dt);
     this.fadePrints(dt);
     stepFeet(this.gait, dt);
     this.moveCustomer(dt);
