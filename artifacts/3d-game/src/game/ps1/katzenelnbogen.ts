@@ -28,6 +28,81 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
   };
 }
 
+/**
+ * Build collision from the actual vertical surfaces of an authored Blender mesh.
+ * This avoids oversized invisible AABB walls across streets and doorways.
+ * The rendered mesh stays in the scene; these cells only describe where its
+ * visible lower wall geometry physically blocks the player.
+ */
+function wallCollision(mesh: THREE.Mesh): Block[] {
+  const geometry = mesh.geometry;
+  const position = geometry.getAttribute("position");
+  if (!position || position.count < 3) return [];
+
+  mesh.updateWorldMatrix(true, false);
+  const index = geometry.getIndex();
+  const triangleCount = index ? Math.floor(index.count / 3) : Math.floor(position.count / 3);
+  const cell = 0.45;
+  const occupied = new Set<string>();
+  const bounds = new THREE.Box3().setFromObject(mesh);
+  if (bounds.isEmpty() || bounds.max.y - bounds.min.y < 0.65) return [];
+
+  // Use only the lower storey of the visible mesh. Roof edges and upper
+  // architectural details must not become invisible ground-level blockers.
+  const floorBandMin = bounds.min.y + Math.min(0.25, (bounds.max.y - bounds.min.y) * 0.08);
+  const floorBandMax = Math.min(bounds.max.y, bounds.min.y + 2.65);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const at = (slot: number, target: THREE.Vector3) => {
+    const vertex = index ? index.getX(slot) : slot;
+    target
+      .set(position.getX(vertex), position.getY(vertex), position.getZ(vertex))
+      .applyMatrix4(mesh.matrixWorld);
+  };
+  const stamp = (x: number, z: number) => {
+    occupied.add(`${Math.floor(x / cell)},${Math.floor(z / cell)}`);
+  };
+  const stride = Math.max(1, Math.ceil(triangleCount / 12000));
+
+  for (let triangle = 0; triangle < triangleCount; triangle += stride) {
+    at(triangle * 3, a);
+    at(triangle * 3 + 1, b);
+    at(triangle * 3 + 2, c);
+
+    const ab = b.clone().sub(a);
+    const ac = c.clone().sub(a);
+    const normal = ab.cross(ac);
+    const normalLength = normal.length() || 1;
+    // Ground, roof and stair treads are not wall collision.
+    if (Math.abs(normal.y) / normalLength > 0.72) continue;
+
+    const centerY = (a.y + b.y + c.y) / 3;
+    if (centerY < floorBandMin - 0.35 || centerY > floorBandMax + 0.35) continue;
+
+    const edge = (from: THREE.Vector3, to: THREE.Vector3) => {
+      const horizontalLength = Math.hypot(to.x - from.x, to.z - from.z);
+      const steps = Math.min(80, Math.max(1, Math.ceil(horizontalLength / (cell * 0.4))));
+      for (let step = 0; step <= steps; step++) {
+        const t = step / steps;
+        const y = from.y + (to.y - from.y) * t;
+        if (y < floorBandMin || y > floorBandMax) continue;
+        stamp(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t);
+      }
+    };
+    edge(a, b);
+    edge(b, c);
+    edge(c, a);
+  }
+
+  const result: Block[] = [];
+  for (const key of occupied) {
+    const [x, z] = key.split(",").map(Number);
+    result.push({ x: x * cell, z: z * cell, w: cell, d: cell });
+  }
+  return result;
+}
+
 function stabilizeSurfaceMaterial(mesh: THREE.Mesh, priority: "road" | "ground", order: number) {
   const source = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   const biased = source.map((material) => {
@@ -196,7 +271,10 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       // name does not match the broader walkable-surface classifier.
       if (!walkables.includes(mesh)) walkables.push(mesh);
     }
-    const isNamedStair = STAIR_SURFACE.test(objectLabel);
+    const isNamedStair =
+      /stair|step|treppe|stufe|ramp|anhöhe|anhohe|podest/i.test(objectLabel);
+    const isAuthoredWalkable =
+      /begehbar|betretbar|betrettbar|begebar|walkable|raufgehen|draufgehen/i.test(objectLabel);
     const genericWalkable =
       !WATER_SURFACE.test(objectLabel) &&
       !DECOR.test(objectLabel) &&
@@ -220,7 +298,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       size.z <= 40 &&
       Math.max(size.x, size.z) >= size.y * 2;
     const isWalkableCandidate =
-      isNamedStair || isSmallWalkable || isFlatWalkable || isBroadStairCandidate;
+      isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate;
     if (isWalkableCandidate && !walkables.includes(mesh)) walkables.push(mesh);
     if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
       if (!walkables.includes(mesh)) walkables.push(mesh);
@@ -254,21 +332,27 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     // castle wall's 41 x 55 m bounds are far above the playable road. Exclude
     // by Blender node name as well as mesh name because loaders may omit the
     // GLTF mesh name from BufferGeometry.name.
-    const knownRoadBlocker =
-      name === "haus (kollision).004" ||
-      name === "haus (kollision).029" ||
-      /yellow_corner_travel_agency|castle_wall_and_tower/i.test(label);
-
-    // Kollision in the Blender node name does not mean "invisible":
-    // many of these nodes are the actual textured houses, shops and fences.
-    // Keep them rendered and use a blocker only for their footprint.
+    // Blender's collision-marked walls/buildings are real rendered geometry.
+    // Keep them visible and derive physical blocking from their actual lower
+    // wall triangles instead of filling the entire object AABB with an invisible
+    // rectangle. This preserves doorways, alleys and the visible wall outline.
+    const structuralCollider =
+      /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
     if (
-      !knownRoadBlocker &&
       !groupedCollisionMeshes.has(mesh) &&
       (isBuilding || isHardProp || collisionShape) &&
       !DECOR.test(label)
     ) {
-      if (!irregularWall) {
+      if (structuralCollider && size.y > 0.65) {
+        mesh.visible = true;
+        const exactWalls = wallCollision(mesh);
+        if (exactWalls.length) {
+          blocks.push(...exactWalls);
+        } else if (Math.max(size.x, size.z) <= 8) {
+          const smallBlock = footprint(box, 0.18);
+          if (smallBlock) blocks.push(smallBlock);
+        }
+      } else {
         const inset = collisionShape ? 0.55 : isBuilding ? 0.7 : 0.12;
         const block = footprint(box, inset);
         if (block) blocks.push(block);
