@@ -708,6 +708,18 @@ export function LastStop() {
         if (!dead) setProgress(start + span);
       }
 
+      // The optimized V5 map is stored as gzip because its uncompressed GLB
+      // exceeds GitHub's single-file limit. Decompress it in-browser before GLTF parsing.
+      if (path.toLowerCase().endsWith(".gz")) {
+        if (typeof DecompressionStream === "undefined") {
+          throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+        }
+        const decompressed = new Blob([data])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip"));
+        data = await new Response(decompressed).arrayBuffer();
+      }
+
       if (dead) throw new Error("Ladevorgang abgebrochen.");
       return new Promise((resolve, reject) => {
         loader.parse(data, gameAsset("/models/"), resolve, reject);
@@ -729,7 +741,17 @@ export function LastStop() {
 
         if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          const map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
+          let map: import("three/addons/loaders/GLTFLoader.js").GLTF;
+          try {
+            await paint("Neue Karte Katzenelnbogen V5", 6);
+            map = await loadModel(loader, "/models/katzenelnbogen-v5-optimized.glb.gz", 8, 42);
+          } catch (error) {
+            // Keep the published game playable until the V5 archive is present
+            // in public/models; use V4 as a safe fallback in the meantime.
+            console.warn("Katzenelnbogen V5 noch nicht verfügbar – V4 wird geladen:", error);
+            await paint("V5 nicht verfügbar – bisherige Karte laden", 6);
+            map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
+          }
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
