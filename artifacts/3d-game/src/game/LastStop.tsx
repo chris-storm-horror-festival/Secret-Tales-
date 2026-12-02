@@ -1049,30 +1049,24 @@ export function LastStop() {
       ) : null}
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
-        <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
-          {loadedMap === "katzenelnbogen" ? (
-            <span className="grid size-11 place-items-center border border-amber bg-counter font-display text-xl font-bold text-amber">K</span>
-          ) : (
-            <img src={gameAsset("/art/marius.jpg")} alt="" className="size-11 object-cover object-top" />
-          )}
-          <div>
-            <p className="font-display text-lg font-bold leading-none tracking-widest text-amber">
-              {loadedMap === "katzenelnbogen" ? "KIKO" : "MARIUS"}
-            </p>
-            <p className="font-display text-xs tracking-widest text-muted tabular-nums">
-              {loadedMap === "katzenelnbogen"
-                ? "SECRET TALES · KATZENELNBOGEN"
-                : playing || snap.phase === "beat"
-                ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}`
-                : "SECRET TALES"}
-              {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
-            </p>
+        {loadedMap === "katzenelnbogen" ? (
+          <div className="bg-asphalt/65">
             <Life life={snap.life} />
           </div>
-        </div>
-        <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
-          {loadedMap !== "katzenelnbogen" ? (
-            <>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
+              <img src={gameAsset("/art/marius.jpg")} alt="" className="size-11 object-cover object-top" />
+              <div>
+                <p className="font-display text-lg font-bold leading-none tracking-widest text-amber">MARIUS</p>
+                <p className="font-display text-xs tracking-widest text-muted tabular-nums">
+                  {playing || snap.phase === "beat" ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}` : "SECRET TALES"}
+                  {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
+                </p>
+                <Life life={snap.life} />
+              </div>
+            </div>
+            <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
               <IconButton label="Notiz" onClick={() => eng?.openNote()}>
                 <BookOpen aria-hidden />
               </IconButton>
@@ -1082,12 +1076,12 @@ export function LastStop() {
               <IconButton label="Karte" onClick={() => eng?.toggleMap()}>
                 <span className="font-display text-[11px] font-bold tracking-widest">M</span>
               </IconButton>
-            </>
-          ) : null}
-          <IconButton label={snap.muted ? "Ton an" : "Ton aus"} onClick={() => eng?.toggleMute()}>
-            {snap.muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
-          </IconButton>
-        </div>
+              <IconButton label={snap.muted ? "Ton an" : "Ton aus"} onClick={() => eng?.toggleMute()}>
+                {snap.muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
+              </IconButton>
+            </div>
+          </>
+        )}
       </header>
 
       {snap.phase === "title" && gate === "menu" && !mapPickerOpen ? (
@@ -1273,7 +1267,7 @@ export function LastStop() {
         </div>
       ) : null}
 
-      {playing ? (
+      {playing && loadedMap !== "katzenelnbogen" ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 p-3">
           <p className="bg-asphalt/75 px-3 py-2 font-display text-[10px] leading-relaxed tracking-widest text-muted sm:text-xs">
             {snap.padOn
