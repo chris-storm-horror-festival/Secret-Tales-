@@ -298,7 +298,6 @@ function TitleMenu({
         className="ps1-menu-background"
       />
       <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
-      <div className="ps1-menu-scanlines pointer-events-none absolute inset-0" />
       {panel === "main" ? (
         <>
           <nav className="absolute left-1/2 top-[31%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
@@ -709,6 +708,62 @@ export function LastStop() {
         if (!dead) setProgress(start + span);
       }
 
+      // The optimized V5 map is stored as gzip because its uncompressed GLB
+      // exceeds GitHub's single-file limit. Decompress it in-browser before GLTF parsing.
+      if (path.toLowerCase().endsWith(".gz")) {
+        if (typeof DecompressionStream === "undefined") {
+          throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+        }
+        const decompressed = new Blob([data])
+          .stream()
+          .pipeThrough(new DecompressionStream("gzip"));
+        data = await new Response(decompressed).arrayBuffer();
+      }
+
+      if (dead) throw new Error("Ladevorgang abgebrochen.");
+      return new Promise((resolve, reject) => {
+        loader.parse(data, gameAsset("/models/"), resolve, reject);
+      });
+    };
+
+    // GitHub's browser uploader limits individual files, so V5 is distributed
+    // as five chunks below 25 MB each. They are assembled into one gzip stream
+    // in memory, decompressed, and then parsed as the original GLB.
+    const loadModelParts = async (
+      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
+      paths: string[],
+      sizes: number[],
+      start: number,
+      span: number,
+    ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
+      if (paths.length !== sizes.length) throw new Error("V5-Mapteile sind unvollständig konfiguriert.");
+      const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
+      const compressed = new Uint8Array(totalBytes);
+      let offset = 0;
+
+      for (let index = 0; index < paths.length; index++) {
+        const response = await fetch(gameAsset(paths[index]), {
+          cache: "force-cache",
+          signal: loadAbort.signal,
+        });
+        if (!response.ok) throw new Error(`Mapteil fehlt oder nicht erreichbar (${response.status}): ${paths[index]}`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength !== sizes[index]) {
+          throw new Error(`Mapteil hat eine falsche Größe: ${paths[index]} (${bytes.byteLength}/${sizes[index]})`);
+        }
+        compressed.set(bytes, offset);
+        offset += bytes.byteLength;
+        if (!dead) setProgress(start + Math.round((span * (index + 1)) / paths.length));
+      }
+
+      if (dead) throw new Error("Ladevorgang abgebrochen.");
+      if (typeof DecompressionStream === "undefined") {
+        throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+      }
+      const stream = new Blob([compressed])
+        .stream()
+        .pipeThrough(new DecompressionStream("gzip"));
+      const data = await new Response(stream).arrayBuffer();
       if (dead) throw new Error("Ladevorgang abgebrochen.");
       return new Promise((resolve, reject) => {
         loader.parse(data, gameAsset("/models/"), resolve, reject);
@@ -730,7 +785,29 @@ export function LastStop() {
 
         if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          const map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
+          let map: import("three/addons/loaders/GLTFLoader.js").GLTF;
+          try {
+            await paint("Neue Karte Katzenelnbogen V5", 6);
+            map = await loadModelParts(
+              loader,
+              [
+                "/models/katzenelnbogen-v5-optimized.glb.gz.part00",
+                "/models/katzenelnbogen-v5-optimized.glb.gz.part01",
+                "/models/katzenelnbogen-v5-optimized.glb.gz.part02",
+                "/models/katzenelnbogen-v5-optimized.glb.gz.part03",
+                "/models/katzenelnbogen-v5-optimized.glb.gz.part04",
+              ],
+              [18874368, 18874368, 18874368, 18874368, 12660554],
+              8,
+              42,
+            );
+          } catch (error) {
+            // Keep the published game playable until the V5 archive is present
+            // in public/models; use V4 as a safe fallback in the meantime.
+            console.warn("Katzenelnbogen V5 noch nicht verfügbar – V4 wird geladen:", error);
+            await paint("V5 nicht verfügbar – bisherige Karte laden", 6);
+            map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
+          }
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
@@ -744,6 +821,49 @@ export function LastStop() {
             characterId: "kiko",
             testMode: true,
           });
+          await paint("Monster aus Kapitel 1 laden", 96);
+          try {
+            const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+            const [modelBuf, idleBuf, walkBuf, hitBuf, randomBuf] = await Promise.all([
+              loadBuffer("/models/monster.fbx"),
+              loadBuffer("/models/monster-idle.fbx"),
+              loadBuffer("/models/monster-walk.fbx"),
+              loadBuffer("/models/monster-hit.fbx"),
+              loadBuffer("/models/monster-random.fbx"),
+            ]);
+            if (modelBuf && idleBuf && walkBuf && hitBuf && randomBuf && engine) {
+              const monster = new FBXLoader().parse(modelBuf, gameAsset("/models/"));
+              const texture = await loadImage("/models/MonsterPSX_Diffuse.png");
+              if (texture) {
+                const { Texture, SRGBColorSpace, NearestFilter } = await import("three");
+                const mapTexture = new Texture(texture);
+                mapTexture.needsUpdate = true;
+                mapTexture.colorSpace = SRGBColorSpace;
+                mapTexture.magFilter = NearestFilter;
+                mapTexture.minFilter = NearestFilter;
+                monster.traverse((object) => {
+                  const mesh = object as import("three").Mesh;
+                  if (!mesh.isMesh) return;
+                  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                  for (const material of materials) {
+                    if (!material) continue;
+                    const standard = material as import("three").MeshStandardMaterial;
+                    standard.map = mapTexture;
+                    standard.needsUpdate = true;
+                  }
+                });
+              }
+              engine.attachReaper(monster, idleBuf, walkBuf, hitBuf, randomBuf);
+            }
+          } catch (error) {
+            console.error("Kapitel-2-Monster konnte nicht geladen werden:", error);
+          }
+          try {
+            const kit = await loadModel(loader, "/models/medkit.glb", 96, 0);
+            if (engine) engine.attachMedkits(kit.scene);
+          } catch (error) {
+            console.error("Kapitel-2-Medipacks konnten nicht geladen werden:", error);
+          }
         } else {
           await paint("Bergheim laden", 4);
           const [
@@ -970,7 +1090,6 @@ export function LastStop() {
           padOn={snap.padOn}
         />
       ) : null}
-      <div className="vhs pointer-events-none absolute inset-0 z-20" aria-hidden />
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
         <div className="flex items-center gap-2 bg-asphalt/75 pr-3">

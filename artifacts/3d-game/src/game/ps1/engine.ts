@@ -149,8 +149,8 @@ export type Snapshot = {
 };
 
 const RADIUS = 0.34;
-const MAX_STEP_UP = 0.48;
-const MAX_STEP_DOWN = 1.1;
+const MAX_STEP_UP = 0.85;
+const MAX_STEP_DOWN = 2.4;
 const MIN_GROUND_NORMAL_Y = 0.55;
 
 type Shot = {
@@ -518,6 +518,8 @@ export class NightEngine {
   private onPadConnected: (event: GamepadEvent) => void;
   private onPadDisconnected: (event: GamepadEvent) => void;
   private performanceLocked = false;
+  private fogBoundaryNotice = 0;
+  private boundaryFog: THREE.Group | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -582,6 +584,7 @@ export class NightEngine {
       this.areas = pack.areas;
       this.indexProps();
       this.scene.add(pack.group);
+      if (this.testMode) this.buildChapterBoundaryFog(pack.bounds);
       SHOTS = shotsFor(pack.anchors);
       walk.minX = pack.bounds.minX;
       walk.maxX = pack.bounds.maxX;
@@ -619,12 +622,14 @@ export class NightEngine {
     }
     if (!this.testMode) this.buildWayfinder();
     this.indexSolids();
+    // Both chapters need the same collision-aware navigation grid. Chapter 2
+    // uses that grid for monster spawn/teleport points and its own medkit layout.
+    this.learnMap();
     if (!this.testMode) {
-      this.learnMap();
       this.seedFinds();
     } else {
       this.worldSpots = [];
-      this.kits = [];
+      this.seedChapterMedkits();
     }
 
     this.marius = makeActor(options.characterId ?? "marius");
@@ -1261,6 +1266,8 @@ export class NightEngine {
     this.enemyPerception.reset();
     this.enemyBrain.reset();
     this.combat.reset();
+    const initialX = this.testMode ? this.spawnX : -9.8;
+    const initialZ = this.testMode ? this.spawnZ : -186.2;
     this.reaper = {
       root,
       mixer,
@@ -1268,21 +1275,23 @@ export class NightEngine {
       walk,
       random,
       clip: "idle",
-      x: -9.8,
-      z: -186.2,
+      x: initialX,
+      z: initialZ,
       yaw: 0,
-      mode: "ambush",
+      // In Chapter 2 the monster starts hidden and uses the map's safe,
+      // collision-tested flank points to enter and reappear around the player.
+      mode: this.testMode ? "away" : "ambush",
       wp: 0,
       stuck: 0,
       search: 0,
-      lastX: -9.8,
-      lastZ: -186.2,
+      lastX: initialX,
+      lastZ: initialZ,
       noticed: false,
       hitWait: 0,
       searchWait: 0,
       lost: 0,
       stun: 0,
-      scare: 8,
+      scare: this.testMode ? 7 : 8,
       side: 1,
     };
   }
@@ -1408,6 +1417,8 @@ export class NightEngine {
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
     let bestY = currentY;
     let bestDistance = Infinity;
+    let climbY: number | null = null;
+    const climbablePattern = /treppe|treppen|stair|step|ramp|platform|podest|anhöhe|anhohe/i;
 
     for (const hit of hits) {
       if (!hit.face) continue;
@@ -1418,14 +1429,27 @@ export class NightEngine {
       if (normal.y < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
+      // Roads and marked stairs/platforms are authored walking surfaces.
+      // Allow a higher step-up threshold for these surfaces so Kiko can climb
+      // the V5 stairs and raised ground rather than passing through their treads.
       if (delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
+
+      const geometryName = (hit.object as THREE.Mesh).geometry?.name ?? "";
+      const authoredClimbable = climbablePattern.test(`${hit.object.name} ${geometryName}`);
+      if (authoredClimbable && delta > 0.04) {
+        climbY = climbY === null ? hit.point.y : Math.max(climbY, hit.point.y);
+        continue;
+      }
+
       const distance = Math.abs(delta);
       if (distance >= bestDistance) continue;
       bestDistance = distance;
       bestY = hit.point.y;
     }
 
-    return bestY;
+    // Prefer the next tread/raised platform when one is directly underneath
+    // Kiko; otherwise retain the nearest valid floor below or at his feet.
+    return climbY === null ? bestY : Math.max(climbY, bestY);
   }
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
@@ -1487,7 +1511,63 @@ export class NightEngine {
     const pfz = Math.cos(this.bodyYaw);
     let spot = this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
     if (!spot) spot = this.flankSpot(-pfx * 4.2, -pfz * 4.2, false);
-    if (!spot) return false;
+
+    // V5 may have wider authored collision footprints than the previous map.
+    // The old off-road-only search could therefore reject every spawn point,
+    // leaving the Reaper hidden forever. First retry nearby learned safe spots
+    // without requiring them to be off-road, while still checking collisions.
+    if (!spot) {
+      const px = this.player.x;
+      const pz = this.player.z;
+      const candidates = this.safeSpots
+        .map((candidate) => ({
+          x: candidate.x,
+          z: candidate.z,
+          distance: Math.hypot(candidate.x - px, candidate.z - pz),
+        }))
+        .filter((candidate) => candidate.distance >= 4 && candidate.distance <= 12)
+        .sort((a, b) => a.distance - b.distance);
+      for (const candidate of candidates) {
+        const resolved = this.collide(candidate.x, candidate.z);
+        if (Math.hypot(resolved.x - candidate.x, resolved.z - candidate.z) <= 0.6) {
+          spot = { x: resolved.x, z: resolved.z };
+          break;
+        }
+      }
+    }
+
+    // Final fallback: scan a ring around Kiko. Unlike flankSpot, this also
+    // accepts a clear road position. The monster must never remain invisible
+    // just because a map's road/collision labels differ from the old version.
+    if (!spot) {
+      const base = Math.atan2(-pfx, -pfz);
+      for (const distance of [4.8, 6.2, 7.8, 9.5, 11]) {
+        for (let i = 0; i < 32; i++) {
+          const angle = base + (i / 32) * Math.PI * 2;
+          const x = this.player.x + Math.sin(angle) * distance;
+          const z = this.player.z + Math.cos(angle) * distance;
+          const resolved = this.collide(x, z);
+          if (
+            Math.hypot(resolved.x - x, resolved.z - z) <= 0.55 &&
+            Math.hypot(resolved.x - this.player.x, resolved.z - this.player.z) >= 3.8
+          ) {
+            spot = { x: resolved.x, z: resolved.z };
+            break;
+          }
+        }
+        if (spot) break;
+      }
+    }
+
+    // Keep a last-resort spawn so a bad collision layout cannot permanently
+    // suppress the enemy. collide() pushes it out of any nearby blocker.
+    if (!spot) {
+      const x = this.player.x - pfx * 5.5;
+      const z = this.player.z - pfz * 5.5;
+      const resolved = this.collide(x, z);
+      spot = { x: resolved.x, z: resolved.z };
+    }
+
     this.enemyPerception.reset();
     this.enemyBrain.reset();
     this.combat.reset();
@@ -1495,7 +1575,8 @@ export class NightEngine {
     foe.z = spot.z;
     foe.yaw = Math.atan2(this.player.x - spot.x, this.player.z - spot.z);
     foe.root.visible = !hidden;
-    foe.root.position.set(spot.x, foe.root.position.y, spot.z);
+    const groundY = this.groundHeightAt(spot.x, spot.z, this.player.y);
+    foe.root.position.set(spot.x, groundY + 0.02, spot.z);
     foe.root.rotation.y = foe.yaw;
     foe.mode = "hunt";
     foe.stuck = 0;
@@ -1895,6 +1976,39 @@ export class NightEngine {
       const at = this.settle(spot.x, spot.z);
       return { id: spot.id, x: at.x, z: at.z, taken: false, root: null };
     });
+  }
+
+  private seedChapterMedkits() {
+    const candidates = this.safeSpots.filter(
+      (spot) => Math.hypot(spot.x - this.spawnX, spot.z - this.spawnZ) > 14,
+    );
+    const selected: { x: number; z: number }[] = [];
+    const remaining = candidates.slice();
+    while (selected.length < 6 && remaining.length) {
+      let bestIndex = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const candidate = remaining[i];
+        const distances = [
+          Math.hypot(candidate.x - this.spawnX, candidate.z - this.spawnZ),
+          ...selected.map((spot) => Math.hypot(candidate.x - spot.x, candidate.z - spot.z)),
+        ];
+        const score = Math.min(...distances);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = i;
+        }
+      }
+      if (bestIndex < 0) break;
+      selected.push(remaining.splice(bestIndex, 1)[0]);
+    }
+    this.kits = selected.map((spot, index) => ({
+      id: `chapter2-kit-${index + 1}`,
+      x: spot.x,
+      z: spot.z,
+      taken: false,
+      root: null,
+    }));
   }
 
   attachMedkits(source: THREE.Object3D) {
@@ -2341,6 +2455,41 @@ export class NightEngine {
     stepMarius(this.marius, gait, dt, this.life);
   }
 
+  private buildChapterBoundaryFog(bounds: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+    const group = new THREE.Group();
+    group.name = "chapter2-boundary-fog";
+    const width = Math.max(12, bounds.maxX - bounds.minX);
+    const depth = Math.max(12, bounds.maxZ - bounds.minZ);
+    const height = 13;
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x777783,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    const addWall = (w: number, x: number, z: number, alongZ = false) => {
+      for (let layer = 0; layer < 3; layer++) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, height), material.clone());
+        mesh.position.set(x, height * 0.5, z);
+        mesh.rotation.y = alongZ ? Math.PI / 2 : 0;
+        mesh.position.x += alongZ ? (layer - 1) * 1.2 : 0;
+        mesh.position.z += alongZ ? 0 : (layer - 1) * 1.2;
+        (mesh.material as THREE.MeshBasicMaterial).opacity = 0.24 + layer * 0.06;
+        mesh.renderOrder = 3 + layer;
+        mesh.frustumCulled = false;
+        group.add(mesh);
+      }
+    };
+    addWall(width, (bounds.minX + bounds.maxX) / 2, bounds.minZ);
+    addWall(width, (bounds.minX + bounds.maxX) / 2, bounds.maxZ);
+    addWall(depth, bounds.minX, (bounds.minZ + bounds.maxZ) / 2, true);
+    addWall(depth, bounds.maxX, (bounds.minZ + bounds.maxZ) / 2, true);
+    this.scene.add(group);
+    this.boundaryFog = group;
+  }
+
   private turnToward(mx: number, mz: number, dt: number) {
     if (mx * mx + mz * mz < 1e-6) return;
     const want = Math.atan2(mx, mz);
@@ -2390,6 +2539,19 @@ export class NightEngine {
       }
     }
     const solid = this.collide(px, pz);
+    if (this.testMode) {
+      const margin = 1.6;
+      const bx = clamp(solid.x, walk.minX + margin, walk.maxX - margin);
+      const bz = clamp(solid.z, walk.minZ + margin, walk.maxZ - margin);
+      const hitBoundary = Math.abs(bx - solid.x) > 0.001 || Math.abs(bz - solid.z) > 0.001;
+      if (hitBoundary && this.now >= this.fogBoundaryNotice) {
+        this.fogBoundaryNotice = this.now + 3.5;
+        this.hint("Hier fühle ich mich unwohl. Der Nebel ist zu dicht – ich komme nicht hindurch. Ich sollte umkehren.");
+        this.emit();
+      }
+      this.setPlayerPosition(bx, bz);
+      return;
+    }
     const bounded = inBounds(solid.x, solid.z);
     this.setPlayerPosition(bounded.x, bounded.z);
   }
