@@ -726,50 +726,6 @@ export function LastStop() {
       });
     };
 
-    // GitHub's browser uploader limits individual files, so V5 is distributed
-    // as five chunks below 25 MB each. They are assembled into one gzip stream
-    // in memory, decompressed, and then parsed as the original GLB.
-    const loadModelParts = async (
-      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
-      paths: string[],
-      sizes: number[],
-      start: number,
-      span: number,
-    ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
-      if (paths.length !== sizes.length) throw new Error("V5-Mapteile sind unvollständig konfiguriert.");
-      const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
-      const compressed = new Uint8Array(totalBytes);
-      let offset = 0;
-
-      for (let index = 0; index < paths.length; index++) {
-        const response = await fetch(gameAsset(paths[index]), {
-          cache: "force-cache",
-          signal: loadAbort.signal,
-        });
-        if (!response.ok) throw new Error(`Mapteil fehlt oder nicht erreichbar (${response.status}): ${paths[index]}`);
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.byteLength !== sizes[index]) {
-          throw new Error(`Mapteil hat eine falsche Größe: ${paths[index]} (${bytes.byteLength}/${sizes[index]})`);
-        }
-        compressed.set(bytes, offset);
-        offset += bytes.byteLength;
-        if (!dead) setProgress(start + Math.round((span * (index + 1)) / paths.length));
-      }
-
-      if (dead) throw new Error("Ladevorgang abgebrochen.");
-      if (typeof DecompressionStream === "undefined") {
-        throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
-      }
-      const stream = new Blob([compressed])
-        .stream()
-        .pipeThrough(new DecompressionStream("gzip"));
-      const data = await new Response(stream).arrayBuffer();
-      if (dead) throw new Error("Ladevorgang abgebrochen.");
-      return new Promise((resolve, reject) => {
-        loader.parse(data, gameAsset("/models/"), resolve, reject);
-      });
-    };
-
 
     void (async () => {
       try {
@@ -788,22 +744,15 @@ export function LastStop() {
           let map: import("three/addons/loaders/GLTFLoader.js").GLTF;
           try {
             await paint("Neue Karte Katzenelnbogen V5", 6);
-            map = await loadModelParts(
+            map = await loadModel(
               loader,
-              [
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part00",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part01",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part02",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part03",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part04",
-              ],
-              [18874368, 18874368, 18874368, 18874368, 12660554],
+              "/models/katzenelnbogen-v5-optimized.glb.gz",
               8,
               42,
             );
           } catch (error) {
-            // Keep the published game playable until the V5 archive is present
-            // in public/models; use V4 as a safe fallback in the meantime.
+            // Keep the published game playable if the V5 gzip file cannot be loaded;
+            // use V4 as a safe fallback until the V5 build is verified.
             console.warn("Katzenelnbogen V5 noch nicht verfügbar – V4 wird geladen:", error);
             await paint("V5 nicht verfügbar – bisherige Karte laden", 6);
             map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
