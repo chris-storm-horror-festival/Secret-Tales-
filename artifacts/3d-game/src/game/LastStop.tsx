@@ -669,7 +669,12 @@ export function LastStop() {
 
       const contentLength = Number(response.headers.get("content-length") ?? 0);
       const contentEncoding = response.headers.get("content-encoding");
+      const isGzipAsset = path.toLowerCase().endsWith(".gz");
+      // Browsers transparently decode HTTP Content-Encoding: gzip. Some hosts
+      // retain the compressed Content-Length while fetch() exposes decoded bytes.
+      // Never allocate a fixed-size buffer from that possibly stale length for .gz.
       const canStreamIntoBuffer =
+        !isGzipAsset &&
         Boolean(response.body) &&
         Number.isSafeInteger(contentLength) &&
         contentLength > 0 &&
@@ -955,9 +960,10 @@ export function LastStop() {
         }
         setBoot("Start");
       } catch (error) {
+        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
         console.error("Das Spiel konnte nicht geladen werden:", error);
         if (!dead) {
-          setBootError("Laden fehlgeschlagen. Prüfe die Verbindung und starte die Karte erneut.");
+          setBootError(`Laden fehlgeschlagen: ${detail.slice(0, 220)}`);
           setBoot("Laden fehlgeschlagen");
           setGate("select");
         }
