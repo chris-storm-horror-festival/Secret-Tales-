@@ -3081,7 +3081,8 @@ export class NightEngine {
             if ("transparent" in clone) {
               const standard = clone as THREE.Material & { transparent: boolean; opacity: number; depthWrite: boolean };
               standard.transparent = true;
-              standard.depthWrite = baseOpacity >= 0.999;
+              standard.opacity = 0;
+              standard.depthWrite = false;
             }
             fadeMaterials.push({ material: clone, baseOpacity });
             return clone;
