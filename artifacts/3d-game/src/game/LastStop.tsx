@@ -708,16 +708,27 @@ export function LastStop() {
         if (!dead) setProgress(start + span);
       }
 
-      // The optimized V5 map is stored as gzip because its uncompressed GLB
-      // exceeds GitHub's single-file limit. Decompress it in-browser before GLTF parsing.
+      // GitHub Pages or the browser may transparently decode HTTP gzip.
+      // Only run our own gzip decompressor when the downloaded bytes still carry
+      // the gzip signature. If the response is already a GLB, keep it as-is.
       if (path.toLowerCase().endsWith(".gz")) {
-        if (typeof DecompressionStream === "undefined") {
-          throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+        const bytes = new Uint8Array(data);
+        const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+        const isGlb = bytes.byteLength >= 4 &&
+          bytes[0] === 0x67 && bytes[1] === 0x6c &&
+          bytes[2] === 0x54 && bytes[3] === 0x46;
+
+        if (isGzip) {
+          if (typeof DecompressionStream === "undefined") {
+            throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+          }
+          const decompressed = new Blob([data])
+            .stream()
+            .pipeThrough(new DecompressionStream("gzip"));
+          data = await new Response(decompressed).arrayBuffer();
+        } else if (!isGlb) {
+          throw new Error("Die V5-Datei ist weder eine gültige GZIP-Datei noch ein GLB.");
         }
-        const decompressed = new Blob([data])
-          .stream()
-          .pipeThrough(new DecompressionStream("gzip"));
-        data = await new Response(decompressed).arrayBuffer();
       }
 
       if (dead) throw new Error("Ladevorgang abgebrochen.");
@@ -741,22 +752,13 @@ export function LastStop() {
 
         if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          let map: import("three/addons/loaders/GLTFLoader.js").GLTF;
-          try {
-            await paint("Neue Karte Katzenelnbogen V5", 6);
-            map = await loadModel(
-              loader,
-              "/models/katzenelnbogen-v5-optimized.glb.gz",
-              8,
-              42,
-            );
-          } catch (error) {
-            // Keep the published game playable if the V5 gzip file cannot be loaded;
-            // use V4 as a safe fallback until the V5 build is verified.
-            console.warn("Katzenelnbogen V5 noch nicht verfügbar – V4 wird geladen:", error);
-            await paint("V5 nicht verfügbar – bisherige Karte laden", 6);
-            map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
-          }
+          await paint("Neue Karte Katzenelnbogen V5", 6);
+          const map = await loadModel(
+            loader,
+            "/models/katzenelnbogen-v5-optimized.glb.gz",
+            8,
+            42,
+          );
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
