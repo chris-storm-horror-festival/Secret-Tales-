@@ -25,6 +25,27 @@ export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "de
 export type GfxLevel = "low" | "mid" | "high";
 
 const GFX_KEY = "bergheim-gfx";
+export type MistLevel = "low" | "normal" | "high" | "ultra";
+const MIST_KEY = "secret-tales-mist";
+const MIST_COUNTS: Record<MistLevel, number> = { low: 18, normal: 30, high: 44, ultra: 58 };
+export const MIST_LABEL: Record<MistLevel, string> = {
+  low: "WENIG",
+  normal: "NORMAL",
+  high: "STARK",
+  ultra: "SEHR STARK",
+};
+const mistWatch = new Set<(level: MistLevel) => void>();
+export function mistLevel(): MistLevel {
+  try {
+    const saved = localStorage.getItem(MIST_KEY);
+    if (saved === "low" || saved === "normal" || saved === "high" || saved === "ultra") return saved;
+  } catch {}
+  return "high";
+}
+export function storeMist(level: MistLevel) {
+  try { localStorage.setItem(MIST_KEY, level); } catch {}
+  for (const fn of mistWatch) fn(level);
+}
 const GFX = {
   low: { w: 320, h: 240, fog: 14, far: 30, rain: 120 },
   mid: { w: 480, h: 360, fog: 24, far: 46, rain: 560 },
@@ -149,7 +170,7 @@ export type Snapshot = {
 };
 
 const RADIUS = 0.34;
-const MAX_STEP_UP = 0.85;
+const MAX_STEP_UP = 1.05;
 const MAX_STEP_DOWN = 2.4;
 const MIN_GROUND_NORMAL_Y = 0.55;
 
@@ -387,6 +408,8 @@ export class NightEngine {
     opacity: number;
   }[] = [];
   private ambientMistTexture: THREE.CanvasTexture | null = null;
+  private activeMistLevel: MistLevel = "high";
+  private unMist = () => {};
   private ambientLight!: THREE.AmbientLight;
   private worldLight!: THREE.DirectionalLight;
   private enemyPerception = new EnemyPerception();
@@ -704,7 +727,13 @@ export class NightEngine {
     this.rain.renderOrder = 3;
     this.scene.add(this.rain);
     this.bootSnow();
-    if (this.testMode) this.buildAmbientMist();
+    if (this.testMode) {
+      this.activeMistLevel = mistLevel();
+      this.buildAmbientMist();
+      const mistListener = (level: MistLevel) => this.applyMistLevel(level);
+      mistWatch.add(mistListener);
+      this.unMist = () => mistWatch.delete(mistListener);
+    }
 
     this.best = readBest();
     this.muted = isMuted();
@@ -1436,6 +1465,23 @@ export class NightEngine {
     const groundTolerance = 0.25;
     this.groundRaycaster.far = MAX_STEP_UP + MAX_STEP_DOWN + groundTolerance;
     this.groundRaycaster.set(this.groundOrigin.set(x, currentY + MAX_STEP_UP, z), this.groundDown);
+
+    // Road meshes are the authoritative walking surface for streets and
+    // driveways. Prefer them over any underlying terrain/floor mesh so Kiko
+    // steps up onto a raised road and down off its edge without sinking.
+    const roadHits = this.roadSurfaces.length
+      ? this.groundRaycaster.intersectObjects(this.roadSurfaces, false)
+      : [];
+    for (const hit of roadHits) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal.clone()
+        .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+        .normalize();
+      const delta = hit.point.y - currentY;
+      if (normal.y < MIN_GROUND_NORMAL_Y || delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
+      return hit.point.y + 0.055;
+    }
+
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
     let bestY = currentY;
     let bestDistance = Infinity;
@@ -2268,6 +2314,7 @@ export class NightEngine {
   dispose() {
     this.disposed = true;
     this.unGfx();
+    this.unMist();
     cancelAnimationFrame(this.raf);
     this.timer.disconnect();
     window.removeEventListener("keydown", this.onKeyDown);
@@ -3205,7 +3252,7 @@ export class NightEngine {
     texture.generateMipmaps = true;
     this.ambientMistTexture = texture;
 
-    const count = this.performanceLocked ? 12 : this.gfx === "high" ? 28 : this.gfx === "low" ? 14 : 20;
+    const count = MIST_COUNTS.ultra;
     for (let i = 0; i < count; i++) {
       const width = 4.2 + Math.random() * 4.8;
       const depth = 1.35 + Math.random() * 1.7;
@@ -3239,7 +3286,21 @@ export class NightEngine {
         opacity,
       });
     }
+    this.applyMistLevel(this.activeMistLevel);
     this.updateAmbientMist(0);
+  }
+
+  private applyMistLevel(level: MistLevel) {
+    this.activeMistLevel = level;
+    const requested = MIST_COUNTS[level];
+    // Keep a useful mist presence even on mobile; low-memory devices cap
+    // the maximum number of active sprites rather than disabling the effect.
+    const active = this.performanceLocked ? Math.min(requested, 30) : requested;
+    this.ambientMist.forEach((mist, index) => {
+      const enabled = index < active;
+      mist.sprite.visible = enabled;
+      (mist.sprite.material as THREE.SpriteMaterial).opacity = enabled ? mist.opacity : 0;
+    });
   }
 
   private updateAmbientMist(dt: number) {
