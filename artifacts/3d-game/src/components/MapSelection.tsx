@@ -119,15 +119,11 @@ export default function DifficultySelection({
 
   return (
     <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]" aria-labelledby="difficulty-select-title">
-      <img src={gameAsset("/images/background-secret-tales.webp?v=3")} alt="" aria-hidden="true" className="ps1-menu-background" />
+      <img src={gameAsset("/images/title-menu.webp?v=4")} alt="" aria-hidden="true" className="ps1-menu-background" />
       <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
       <div className="ps1-menu-scanlines pointer-events-none absolute inset-0" />
       <button type="button" onClick={onBack} className="ps1-back-link absolute left-5 top-5 z-10 px-2 py-1 font-serif text-xs uppercase tracking-[0.16em] sm:left-8 sm:top-8">← ZURÜCK</button>
-      <header className="absolute left-0 right-0 top-[10%] z-10 text-center">
-        <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
-        <p className="mt-1 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:4px_4px_0_#4a0000] sm:text-5xl">TALES</p>
-      </header>
-      <main className="absolute inset-x-0 top-[29%] z-10 flex flex-col items-center px-4 text-center">
+      <main className="absolute inset-x-0 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center px-4 text-center">
         <h1 id="difficulty-select-title" className="mb-7 font-serif text-lg uppercase tracking-[0.2em] text-[#e2d3c5] [text-shadow:0_2px_4px_#000] sm:mb-9 sm:text-xl">SCHWIERIGKEIT</h1>
         <nav className="flex w-[min(92vw,520px)] flex-col items-center gap-3" aria-label="Schwierigkeit auswählen">
           {difficulties.map((difficulty) => {
