@@ -227,16 +227,21 @@ export function stepFeet(gait: string, dt: number) {
   };
 }
 
-export function unlockAudio() {
+export async function unlockAudio(): Promise<void> {
   try {
     const audio = ensure();
     if (!audio) return;
-    if (audio.state === "suspended") void audio.resume().catch(() => {});
+
+    // Resume synchronously from the user's gesture, then start playback only
+    // after the browser confirms that the AudioContext is actually running.
+    if (audio.state !== "running") await audio.resume();
+    if (audio.state !== "running") return;
+
     startBed();
     void preloadSfx();
-    void startMusic();
+    await startMusic();
   } catch {
-    // Ignore. A blocked AudioContext must not stop the shift.
+    // Autoplay may still be blocked. A later real user gesture can retry.
   }
 }
 
@@ -679,6 +684,9 @@ async function playTrack(url: string, loop: boolean, gen: number) {
     musicGain.connect(master);
   }
   const buf = await loadTrack(audio, url);
+  // Intro preloading is allowed while autoplay is locked, but do not schedule
+  // a source until the first gesture has successfully resumed the context.
+  if (audio.state !== "running") return;
   if (gen !== musicGen || !buf || muted || stingHold || loop !== musicBoss) return;
   stopMusic();
   const src = audio.createBufferSource();
