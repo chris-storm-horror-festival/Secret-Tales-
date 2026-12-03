@@ -131,6 +131,13 @@ jobs:
           echo "Generated V5 map chunks:"
           ls -lh "${MODEL}.part"*
           rm "$MODEL"
+      - name: Add Epilog test map
+        working-directory: artifacts/3d-game
+        run: |
+          mkdir -p public/models
+          cp "../../Epilog Map (Demo).glb" public/models/epilog-map-demo.glb
+          ls -lh public/models/epilog-map-demo.glb
+
       - name: Build game
         working-directory: artifacts/3d-game
         env:
