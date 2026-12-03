@@ -21,6 +21,8 @@ import { FINDS, MEDKIT_SPOTS, SPOTS, type Spot } from "@/game/ps1/spots";
 import { CombatSystem, EnemyBrain, EnemyPerception, EnvironmentController, type EnvironmentProfileId } from "@/game/engine2";
 
 export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "death" | "fired" | "dawn";
+export type Difficulty = "easy" | "normal" | "hard";
+const DAMAGE_MULTIPLIER: Record<Difficulty, number> = { easy: 0.65, normal: 1, hard: 1.65 };
 
 export type GfxLevel = "low" | "mid" | "high";
 
@@ -375,6 +377,7 @@ export class NightEngine {
   private gaitPhase = 0;
   private gait: Gait = "idle";
   private life = 100;
+  private difficulty: Difficulty = "normal";
   private reduce: boolean;
   private blocks: Block[];
   private walkables: THREE.Object3D[] = [];
@@ -568,10 +571,11 @@ export class NightEngine {
   constructor(
     canvas: HTMLCanvasElement,
     pack?: MapPack,
-    options: { characterId?: string; testMode?: boolean } = {},
+    options: { characterId?: string; testMode?: boolean; difficulty?: Difficulty } = {},
   ) {
     this.canvas = canvas;
     this.testMode = options.testMode ?? false;
+    this.difficulty = options.difficulty ?? "normal";
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
     this.performanceLocked =
       /Xbox/i.test(navigator.userAgent) ||
@@ -990,7 +994,8 @@ export class NightEngine {
     this.touchRun = on;
   }
 
-  begin(keep: boolean) {
+  begin(keep: boolean, difficulty: Difficulty = this.difficulty) {
+    this.difficulty = difficulty;
     try {
       unlockAudio();
       void startMusic();
@@ -1785,7 +1790,7 @@ export class NightEngine {
       foe.root.rotation.y = foe.yaw;
       foe.mixer?.update(dt);
       if (this.combat.canResolveContact(this.now)) {
-        this.life = Math.max(0, this.life - 7 * 0.42);
+        this.life = Math.max(0, this.life - 7 * 0.42 * DAMAGE_MULTIPLIER[this.difficulty]);
         foe.hitWait = this.now;
         playClip("blood2", 0.55);
       }
