@@ -270,6 +270,9 @@ function TitleMenu({
           const next = !quiet;
           setQuiet(next);
           setMuted(next);
+        } else if (ok && panel === "options" && index === 6) {
+          if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {});
+          else void document.exitFullscreen?.().catch(() => {});
         }
         return;
       }
@@ -391,6 +394,14 @@ function PauseMenu({
     setDraw((current) => {
       const next = order[(order.indexOf(current) + dir + order.length) % order.length];
       storeDraw(next);
+      return next;
+    });
+  };
+  const cycleMist = (dir: 1 | -1) => {
+    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
+    setMist((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeMist(next);
       return next;
     });
   };
