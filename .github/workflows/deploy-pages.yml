@@ -35,6 +35,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Extract Secret Tales WebP artwork
+        working-directory: artifacts/3d-game
+        run: |
+          ASSET_DIR="$(mktemp -d)"
+          unzip -o ../../secret_tales_all_web_assets_and_intro.zip -d "$ASSET_DIR"
+          mkdir -p public/images
+          cp "$ASSET_DIR/intro_loadscreen.webp" public/images/intro-loadscreen.webp
+          cp "$ASSET_DIR/title_menu.webp" public/images/title-menu.webp
+          cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
+          cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
+          echo "Integrated WebP assets:"
+          file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp
       - name: Build game
         working-directory: artifacts/3d-game
         env:
