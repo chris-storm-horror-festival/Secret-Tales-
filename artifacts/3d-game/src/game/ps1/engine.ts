@@ -3438,7 +3438,7 @@ export class NightEngine {
 
     // Sample all around Kiko, not only along his footprints. This also lays
     // flakes over sidewalks, roads, plazas and other registered walkable mesh.
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const angle = Math.random() * Math.PI * 2;
       const distance = 3 + Math.random() * 14;
       const x = this.player.x + Math.cos(angle) * distance;
@@ -3460,8 +3460,8 @@ export class NightEngine {
 
   private updateGroundFlakes(dt: number) {
     this.groundFlakeSpawnAcc += dt;
-    while (this.groundFlakeSpawnAcc >= 0.085) {
-      this.groundFlakeSpawnAcc -= 0.085;
+    while (this.groundFlakeSpawnAcc >= 0.13) {
+      this.groundFlakeSpawnAcc -= 0.13;
       this.spawnGroundFlake();
     }
 
