@@ -77,7 +77,7 @@ jobs:
                             for k in range(3): mi[k]=min(mi[k],v[k]); ma[k]=max(ma[k],v[k])
               if not math.isfinite(mi[0]): return None
               return {"min":[round(x,3) for x in mi],"max":[round(x,3) for x in ma],"size":[round(ma[k]-mi[k],3) for k in range(3)]}
-                    def path_name(i):
+          def path_name(i):
               out=[nodes[i].get("name",f"node_{i}")]
               while i in parents:
                   i=parents[i]; out.append(nodes[i].get("name",f"node_{i}"))
