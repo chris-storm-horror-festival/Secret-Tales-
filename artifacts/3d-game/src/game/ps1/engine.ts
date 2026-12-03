@@ -706,12 +706,14 @@ export class NightEngine {
       this.rainPos[i * 3 + 2] = (Math.random() - 0.5) * 18;
     }
     const flake = document.createElement("canvas");
-    flake.width = 2;
-    flake.height = 2;
+    flake.width = 4;
+    flake.height = 4;
     const paint = flake.getContext("2d");
     if (paint) {
+      // Tiny cross-shaped pixel flake instead of a solid 2x2 square block.
       paint.fillStyle = "#ffffff";
-      paint.fillRect(0, 0, 2, 2);
+      paint.fillRect(1, 0, 2, 4);
+      paint.fillRect(0, 1, 4, 2);
     }
     const flakeMap = new THREE.CanvasTexture(flake);
     flakeMap.magFilter = THREE.NearestFilter;
@@ -724,10 +726,10 @@ export class NightEngine {
       new THREE.PointsMaterial({
         map: flakeMap,
         color: 0xffffff,
-        size: 0.22,
+        size: 0.11,
         sizeAttenuation: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.72,
         depthWrite: false,
         fog: false,
       }),
@@ -1436,7 +1438,7 @@ export class NightEngine {
         .clone()
         .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
         .normalize();
-      if (normal.y < 0.72) continue;
+      if (Math.abs(normal.y) < 0.72) continue;
       if (Math.abs(hit.point.y - this.player.y) > 1.05) continue;
       return true;
     }
@@ -1504,7 +1506,7 @@ export class NightEngine {
         .clone()
         .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
         .normalize();
-      if (normal.y < MIN_GROUND_NORMAL_Y) continue;
+      if (Math.abs(normal.y) < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
       // Roads and marked stairs/platforms are authored walking surfaces.
