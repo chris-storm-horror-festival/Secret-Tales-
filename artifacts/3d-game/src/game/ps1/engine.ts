@@ -592,11 +592,11 @@ export class NightEngine {
       depth: true,
     });
     this.renderer.setPixelRatio(1);
-    // Global Secret Tales horror-film grade: retain visible natural colour
-    // while reducing saturation by roughly 60%, with darker exposure and
-    // slightly stronger contrast. Applied to the WebGL canvas only.
+    // Subtle Secret Tales horror-film grade: keep almost all natural colour,
+    // with only 20% desaturation, a little extra contrast and slightly darker exposure.
+    // Applied to the WebGL canvas only, leaving menus and HUD untouched.
     this.renderer.domElement.style.filter =
-      "grayscale(0.60) saturate(0.95) contrast(1.08) brightness(0.88)";
+      "grayscale(0.20) saturate(1.02) contrast(1.06) brightness(0.92)";
     this.renderer.shadowMap.enabled = false;
     this.renderer.setClearColor(this.testMode ? 0x514d55 : 0xc8d2dc);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
