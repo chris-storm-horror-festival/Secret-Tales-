@@ -84,13 +84,10 @@ jobs:
               return "/".join(reversed(out))
           print("GLB",p.name,"bytes",len(data),"nodes",len(nodes),"meshes",len(meshes),"scenes",len(json_chunk.get("scenes",[])))
           print("SCENES",json.dumps(json_chunk.get("scenes",[]),ensure_ascii=False)[:5000])
-          pat=re.compile(r"spawn|start|kiko|auto|car|fahrzeug|boden|ground|floor|road|strasse|straße|asphalt|gehweg|sidewalk|plane|treppe|stair|walk|camera|marker|scale",re.I)
           for i,n in enumerate(nodes):
-              name=n.get("name","")
               text=path_name(i)
-              if pat.search(text) or "extras" in n:
-                  info={"node":i,"path":text,"mesh":n.get("mesh"),"translation":n.get("translation"),"scale":n.get("scale"),"rotation":n.get("rotation"),"extras":n.get("extras")}
-                  if "mesh" in n: info["worldBounds"]=mesh_bounds(n,i)
-                  print(json.dumps(info,ensure_ascii=False))
+              info={"node":i,"path":text,"mesh":n.get("mesh"),"translation":n.get("translation"),"scale":n.get("scale"),"rotation":n.get("rotation"),"children":n.get("children"),"extras":n.get("extras")}
+              if "mesh" in n: info["worldBounds"]=mesh_bounds(n,i)
+              print(json.dumps(info,ensure_ascii=False))
           print("BUFFER_VIEWS",len(json_chunk.get("bufferViews",[])),"ACCESSORS",len(accessors))
           PY
