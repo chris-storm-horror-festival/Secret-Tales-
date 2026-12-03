@@ -1170,33 +1170,38 @@ export function LastStop() {
       {snap.inv && snap.phase !== "title" ? (
         <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
           <div className="relative w-[min(96vw,1000px)] aspect-[16/9] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.webp?v=3")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
-            <div className="absolute left-[17.5%] right-[9.5%] top-[29%] grid h-[43.5%] grid-cols-3 gap-[1.8%]">
+            <img src={gameAsset("/images/inventory-panel.webp?v=4")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
+            <div className="absolute left-[15.3%] right-[14.8%] top-[26.3%] grid h-[35.7%] grid-cols-3 gap-[1.7%]">
               {snap.slots.map((item, index) => (
                 <button
                   key={index}
                   type="button"
                   aria-label={`Inventory slot ${index + 1}`}
                   onClick={() => eng?.pickSlot(index)}
-                  className={`flex min-w-0 items-end justify-center rounded-sm p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e0e8f2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "outline outline-2 outline-offset-[-5px] outline-[#c9d6e8] bg-sky-100/5 shadow-[inset_0_0_18px_rgba(190,210,235,.16),0_0_12px_rgba(170,195,225,.35)]" : "bg-transparent"}`}
+                  className={`relative flex min-w-0 items-center justify-center rounded-sm p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e0e8f2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "outline outline-2 outline-offset-[-5px] outline-[#c9d6e8] bg-sky-100/5 shadow-[inset_0_0_18px_rgba(190,210,235,.16),0_0_12px_rgba(170,195,225,.35)]" : "bg-transparent"}`}
                 >
-                  {item === "med" ? <span className="mb-2 border border-[#aebed0]/70 bg-[#101a29]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span> : <span className="mb-2 bg-[#050914]/65 px-2 py-1 text-[#9baabd]">EMPTY</span>}
+                  {item === "med" ? (
+                    <span className="border border-[#aebed0]/70 bg-[#101a29]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span>
+                  ) : null}
+                  <span className="absolute -bottom-[1.45rem] left-0 right-0 text-center font-serif text-[clamp(9px,1.3vw,13px)] text-[#bdc9d8] [text-shadow:0_2px_4px_#000]">
+                    {item === "med" ? "MEDIKIT" : "EMPTY"}
+                  </span>
                 </button>
               ))}
             </div>
-            <div className="absolute left-[13%] right-[11%] top-[77%] flex h-[15%] items-center justify-center overflow-auto px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d5dfec] [text-shadow:0_2px_4px_#000]">
+            <div className="absolute left-[13%] right-[11%] top-[78%] flex h-[14%] items-center justify-center px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d5dfec] [text-shadow:0_2px_4px_#000]">
               {snap.slots[snap.slot] === "med" ? (
                 <div>
                   <p className="font-bold tracking-widest text-[#ffb47d]">MEDIKIT</p>
                   <p>Bandage kit. Restores 30% health. The item is consumed after use.</p>
-                  <button type="button" onClick={() => eng?.useItem()} className="mt-2 border border-[#995036] bg-[#27110d] px-5 py-1.5 text-xs tracking-widest text-[#e8d5c3]">USE ITEM</button>
+                  <button type="button" onClick={() => eng?.useItem()} className="mt-2 border border-[#aebed0]/70 bg-[#101a29]/90 px-5 py-1.5 text-xs tracking-widest text-[#e0e8f2]">USE ITEM</button>
                 </div>
               ) : (
                 <p>Empty inventory slot.</p>
               )}
             </div>
-            <button type="button" aria-label="Close inventory" onClick={() => eng?.toggleInv()} className="absolute right-[5%] top-[7%] h-[9%] w-[7%] cursor-pointer bg-transparent text-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff7b32]">Close</button>
-            <p className="absolute inset-x-0 bottom-[-22px] text-center font-serif text-[10px] tracking-widest text-[#d5c0ae]">LEFT / RIGHT SELECT · ENTER / E USE · ESC / I CLOSE</p>
+            <button type="button" aria-label="Close inventory" onClick={() => eng?.toggleInv()} className="absolute right-[5%] top-[7%] h-[9%] w-[7%] cursor-pointer bg-transparent text-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c9d6e8]">Close</button>
+            <p className="absolute inset-x-0 bottom-[-22px] text-center font-serif text-[10px] tracking-widest text-[#d5dfec]">LEFT / RIGHT SELECT · ENTER / E USE · ESC / I CLOSE</p>
           </div>
         </div>
       ) : null}
@@ -1484,14 +1489,14 @@ function MobileControls({
 function Life({ life }: { life: number }) {
   const shown = Math.round(Math.max(0, Math.min(100, life)));
   return (
-    <div className="mt-1.5 w-40 max-w-[42vw]">
+    <div className="mt-1.5 w-52 max-w-[52vw] sm:w-56 md:w-60">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.webp?v=3")} alt="Health" className="block h-auto w-full mix-blend-multiply [image-rendering:pixelated]" />
-        <div className="absolute left-[26%] right-[6.5%] top-[48%] h-[20%] overflow-hidden">
+        <img src={gameAsset("/images/health-bar.webp?v=4")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
+        <div className="absolute left-[25%] right-[3.5%] top-[45%] h-[34%] overflow-hidden">
           <div className="absolute inset-y-0 right-0 bg-[#05080d]/90" style={{ width: `${100 - shown}%` }} />
         </div>
       </div>
-      <span className="mt-[-2px] block text-right font-display text-[10px] font-bold tracking-widest text-[#cbd5e1] tabular-nums">{shown}%</span>
+      <span className="mt-[-2px] block text-right font-display text-[11px] font-bold tracking-widest text-[#cbd5e1] tabular-nums">{shown}%</span>
     </div>
   );
 }
