@@ -44,10 +44,12 @@ jobs:
           mkdir -p public/images
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
-          python3 - <<'PY'
+          ASSET_DIR="$ASSET_DIR" python3 - <<'PY'
+          import os
           from PIL import Image, ImageOps
           from pathlib import Path
 
+          source_dir = Path(os.environ["ASSET_DIR"])
           out = Path("public/images")
           # Full-screen plates are cropped to a true 4:3 frame and reduced to a
           # classic low-resolution size. UI panels keep their natural proportions.
@@ -55,7 +57,7 @@ jobs:
               ("intro_loadscreen.webp", "intro-loadscreen.webp"),
               ("title_menu.webp", "title-menu.webp"),
           ]:
-              image = Image.open(Path("$ASSET_DIR") / source).convert("RGB")
+              image = Image.open(source_dir / source).convert("RGB")
               image = ImageOps.fit(image, (960, 720), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
               image.save(out / target, "WEBP", quality=80, method=6)
           for name, size in [
