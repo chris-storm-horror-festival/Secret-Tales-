@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { gameAsset } from "@/game/assets";
-import type { Difficulty } from "@/game/ps1/engine";
-
+export type MapId = "katzenelnbogen" | "epilog" | "bergheim";
 type Difficulty = "easy" | "normal" | "hard";
 
 type DifficultySelectionProps = {
