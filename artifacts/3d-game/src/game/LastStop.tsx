@@ -613,9 +613,9 @@ function BootScreen({
       ) : null}
       {gate === "load" ? (
         <div className="relative h-full w-full">
-          <div className="absolute inset-x-0 top-1/2 flex max-h-[72%] -translate-y-1/2 flex-col items-center justify-center overflow-y-auto px-7 py-6 text-center sm:px-12">
-            <p className="mx-auto w-full max-w-3xl whitespace-normal break-words font-display text-sm leading-7 tracking-[0.035em] text-[#e2dcd3] sm:text-base sm:leading-8">{quote.text}</p>
-            <p className="mt-5 shrink-0 font-display text-[10px] tracking-[0.22em] text-[#a49b90]">({quote.ref} · ELBERFELDER 1871)</p>
+          <div className="absolute inset-x-5 bottom-[18%] text-center sm:bottom-[20%]">
+            <p className="font-display text-sm tracking-[0.08em] text-[#d8d1c8] sm:text-base">{quote.text}</p>
+            <p className="mt-3 font-display text-[10px] tracking-[0.22em] text-[#918a82]">({quote.ref} · ELBERFELDER 1871)</p>
             {error ? <p className="mt-4 font-display text-xs text-[#b7aa96]">{error}</p> : null}
           </div>
           <div className="absolute inset-x-0 bottom-0 h-[5px] bg-[#292725]">
