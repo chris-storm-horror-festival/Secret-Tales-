@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { gameAsset } from "@/game/assets";
+import type { Difficulty } from "@/game/ps1/engine";
 
-export type Difficulty = "easy" | "normal" | "hard";
+type Difficulty = "easy" | "normal" | "hard";
 
 type DifficultySelectionProps = {
   selectedDifficulty: Difficulty;
