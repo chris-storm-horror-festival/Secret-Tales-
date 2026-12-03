@@ -174,7 +174,7 @@ export type Snapshot = {
 const RADIUS = 0.34;
 const MAX_STEP_UP = 1.05;
 const MAX_STEP_DOWN = 2.4;
-const MIN_GROUND_NORMAL_Y = 0.55;
+const MIN_GROUND_NORMAL_Y = 0.42;
 
 type Shot = {
   name: string;
