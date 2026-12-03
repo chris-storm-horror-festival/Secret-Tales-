@@ -87,7 +87,21 @@ jobs:
           for i,n in enumerate(nodes):
               text=path_name(i)
               info={"node":i,"path":text,"mesh":n.get("mesh"),"translation":n.get("translation"),"scale":n.get("scale"),"rotation":n.get("rotation"),"children":n.get("children"),"extras":n.get("extras")}
-              if "mesh" in n: info["worldBounds"]=mesh_bounds(n,i)
+              if "mesh" in n:
+                  info["worldBounds"]=mesh_bounds(n,i)
+                  mesh=meshes[n["mesh"]]
+                  info["meshName"]=mesh.get("name")
+                  info["primitives"]=[]
+                  for prim in mesh.get("primitives",[]):
+                      posid=prim.get("attributes",{}).get("POSITION")
+                      matid=prim.get("material")
+                      info["primitives"].append({
+                          "positionAccessor":posid,
+                          "positionMin":accessors[posid].get("min") if posid is not None else None,
+                          "positionMax":accessors[posid].get("max") if posid is not None else None,
+                          "material":matid,
+                          "materialName":json_chunk.get("materials",[])[matid].get("name") if matid is not None else None,
+                      })
               print(json.dumps(info,ensure_ascii=False))
           print("BUFFER_VIEWS",len(json_chunk.get("bufferViews",[])),"ACCESSORS",len(accessors))
           PY
