@@ -8,6 +8,7 @@ import type { NightEngine, Snapshot, Difficulty } from "@/game/ps1/engine";
 import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel } from "@/game/ps1/engine";
 import { Shelf } from "@/game/Shelf";
 import DifficultySelection from "@/components/MapSelection";
+import ChapterSelection from "@/components/ChapterSelection";
 import type { MapId } from "@/components/MapSelection";
 
 const EMPTY: Snapshot = {
@@ -618,13 +619,13 @@ export function LastStop() {
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [ready, setReady] = useState(false);
   // Chapter 1 (Bergheim) is intentionally hidden, not deleted. Re-enable by changing this default.
-  const selectedMap: MapId = "katzenelnbogen";
+  const [selectedMap, setSelectedMap] = useState<MapId>("epilog");
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>("normal");
   const [loadedMap, setLoadedMap] = useState<MapId | null>(null);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("intro");
+  const [gate, setGate] = useState<"shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("intro");
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
@@ -641,6 +642,22 @@ export function LastStop() {
   }, []);
 
   useEffect(() => {
+    // Start/preload the menu soundtrack during the white intro card so it is
+    // already running when the title menu fades in. Browser autoplay rules may
+    // still require the first pointer/key/gamepad gesture to unlock audio.
+    if (gate === "intro") {
+      void startMusic();
+      const unlockOnIntroGesture = () => {
+        unlockAudio();
+        void startMusic();
+      };
+      window.addEventListener("pointerdown", unlockOnIntroGesture, { once: true });
+      window.addEventListener("keydown", unlockOnIntroGesture, { once: true });
+      return () => {
+        window.removeEventListener("pointerdown", unlockOnIntroGesture);
+        window.removeEventListener("keydown", unlockOnIntroGesture);
+      };
+    }
     if (gate !== "menu") return;
     unlockAudio();
     void startMusic();
@@ -824,7 +841,24 @@ export function LastStop() {
         const loader = new GLTFLoader();
         loader.setDRACOLoader(draco);
 
-        if (request.map === "katzenelnbogen") {
+        if (request.map === "epilog") {
+          await paint("Epilog – Testkarte laden", 6);
+          const map = await loadModel(loader, "/models/epilog-map-demo.glb", 8, 48);
+          if (dead) return;
+          await paint("Kiko vorbereiten", 58);
+          const character = await loadModel(loader, "/models/kiko-player.glb", 60, 34);
+          if (dead) return;
+          const { prepareEpilog } = await import("@/game/ps1/katzenelnbogen");
+          const mapPack = prepareEpilog(map.scene);
+          const { installKikoCharacter } = await import("@/game/ps1/actors");
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          await paint("Epilog-Welt vorbereiten", 96);
+          engine = new Engine(canvas, mapPack, {
+            characterId: "kiko",
+            testMode: true,
+            difficulty: request.difficulty,
+          });
+        } else if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
           await paint("Neue Karte Katzenelnbogen V5", 6);
           const map = await loadModel(
@@ -1063,13 +1097,20 @@ export function LastStop() {
     : rawSpoken;
 
   function startSelectedMap() {
-    // Unlock browser audio from the user's Start click before map loading begins.
+    // Difficulty is selected first; the next screen chooses Epilog or Chapter 1.
     unlockAudio();
     setMapPickerOpen(false);
+    setGate("chapter");
+  }
+
+  function loadSelectedMap(mapToLoad: MapId) {
+    unlockAudio();
+    setSelectedMap(mapToLoad);
     const engine = engineRef.current;
-    if (engine && loadedMap === selectedMap) {
+    if (engine && loadedMap === mapToLoad) {
       setBootError(null);
       engine.begin(false, selectedDifficulty);
+      setGate("menu");
       return;
     }
     engine?.dispose();
@@ -1080,12 +1121,15 @@ export function LastStop() {
     setBootError(null);
     setProgress(2);
     setGate("load");
-    setLoadRequest({ id: ++loadSequence.current, map: selectedMap, difficulty: selectedDifficulty });
+    setLoadRequest({ id: ++loadSequence.current, map: mapToLoad, difficulty: selectedDifficulty });
   }
 
   function backFromMapPicker() {
-    if (gate === "select") {
+    if (gate === "chapter") {
+      setGate("select");
+    } else if (gate === "select") {
       setGate("shelf");
+      setMapPickerOpen(false);
     } else {
       setMapPickerOpen(false);
     }
@@ -1120,9 +1164,18 @@ export function LastStop() {
           padOn={snap.padOn}
         />
       ) : null}
+      {gate === "chapter" ? (
+        <ChapterSelection
+          selectedMap={selectedMap}
+          onSelect={setSelectedMap}
+          onConfirm={() => loadSelectedMap(selectedMap)}
+          onBack={backFromMapPicker}
+          padOn={snap.padOn}
+        />
+      ) : null}
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
-        {loadedMap === "katzenelnbogen" ? (
+        {loadedMap === "katzenelnbogen" || loadedMap === "epilog" ? (
           <Life life={snap.life} />
         ) : (
           <>
@@ -1165,7 +1218,7 @@ export function LastStop() {
       ) : null}
 
       <BootScreen gate={gate} progress={progress} label={boot} error={bootError} onIntroEnd={endIntro} onPress={pressBoot} />
-      <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen"} />
+      <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen" || loadedMap === "epilog"} />
 
       {snap.inv && snap.phase !== "title" ? (
         <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
