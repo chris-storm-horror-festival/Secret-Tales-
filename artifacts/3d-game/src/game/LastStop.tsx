@@ -5,7 +5,7 @@ import { MENU_POSTER } from "@/game/menuPoster";
 import { gameAsset } from "@/game/assets";
 import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
 import type { NightEngine, Snapshot } from "@/game/ps1/engine";
-import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, type GfxLevel, type DrawLevel } from "@/game/ps1/engine";
+import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel } from "@/game/ps1/engine";
 import { Shelf } from "@/game/Shelf";
 import MapSelection, { type MapId } from "@/components/MapSelection";
 
@@ -80,6 +80,7 @@ function TitleMenu({
   const [quiet, setQuiet] = useState(isMuted);
   const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
   const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const [mist, setMist] = useState<MistLevel>(mistLevel);
   const menu = ["New Game", "Load", "Credits", "Options", "Exit"];
 
   const changeMusic = (value: number) => {
@@ -105,6 +106,22 @@ function TitleMenu({
     setDraw((current) => {
       const next = order[(order.indexOf(current) + dir + order.length) % order.length];
       storeDraw(next);
+      return next;
+    });
+  };
+  const cycleMist = (dir: 1 | -1) => {
+    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
+    setMist((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeMist(next);
+      return next;
+    });
+  };
+  const cycleMist = (dir: 1 | -1) => {
+    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
+    setMist((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeMist(next);
       return next;
     });
   };
@@ -235,7 +252,8 @@ function TitleMenu({
           else if (index === 1) changeEffects(effects + step);
           else if (index === 2) cycleGfx(right ? 1 : -1);
           else if (index === 3) cycleDraw(right ? 1 : -1);
-          else if (index === 4) {
+          else if (index === 4) cycleMist(right ? 1 : -1);
+          else if (index === 5) {
             const next = !quiet;
             setQuiet(next);
             setMuted(next);
@@ -243,12 +261,12 @@ function TitleMenu({
           return;
         }
         if (up || down) {
-          const count = panel === "options" ? 6 : 1;
+          const count = panel === "options" ? 7 : 1;
           setIndex((value) => (value + (down ? 1 : count - 1)) % count);
           playClip("menuClick", 0.35);
           return;
         }
-        if (ok && panel === "options" && index === 4) {
+        if (ok && panel === "options" && index === 5) {
           const next = !quiet;
           setQuiet(next);
           setMuted(next);
@@ -316,6 +334,7 @@ function TitleMenu({
           <input aria-label="Lautstärke der Soundeffekte" className="ps1-range mb-4 w-full" type="range" min="0" max="100" step="1" value={Math.round(effects * 100)} onChange={(event) => changeEffects(Number(event.currentTarget.value) / 100)} />
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Grafik</span><button type="button" onClick={() => cycleGfx(1)} className="ps1-option-value">{GFX_LABEL[gfx]}</button></div>
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Sichtweite</span><button type="button" onClick={() => cycleDraw(1)} className="ps1-option-value">{DRAW_LABEL[draw]}</button></div>
+          <div className="ps1-option-row my-3 flex items-center justify-between"><span>Nebelschwaden</span><button type="button" onClick={() => cycleMist(1)} className="ps1-option-value">{MIST_LABEL[mist]}</button></div>
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Ton</span><button type="button" onClick={() => { const next = !quiet; setQuiet(next); setMuted(next); if (!next) unlockAudio(); }} className="ps1-option-value">{quiet ? "AUS" : "AN"}</button></div>
           <button type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); else void document.exitFullscreen?.().catch(() => {}); }} className="ps1-panel-button mt-3 px-4 py-2 text-[11px]">Vollbild umschalten</button>
           <p className="mt-4 text-[10px] tracking-normal text-[#a99482]">Lautstärke und Einstellungen werden lokal gespeichert.</p>
@@ -353,6 +372,7 @@ function PauseMenu({
   const [index, setIndex] = useState(0);
   const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
   const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const [mist, setMist] = useState<MistLevel>(mistLevel);
   const items = [
     { label: "WEITER", run: onResume },
     { label: "NEU STARTEN", run: onRestart },
@@ -387,13 +407,14 @@ function PauseMenu({
       unlockAudio();
       if (up || down) {
         playClip("menuClick", 0.5);
-        setIndex((current) => (current + (down ? 1 : 5 - 1)) % 5);
+        setIndex((current) => (current + (down ? 1 : 6 - 1)) % 6);
         return;
       }
-      if ((index === 3 || index === 4) && (left || right || ok)) {
+      if ((index === 3 || index === 4 || index === 5) && (left || right || ok)) {
         playClip("menuClick", 0.4);
         if (index === 3) cycleGfx(left ? -1 : 1);
-        else cycleDraw(left ? -1 : 1);
+        else if (index === 4) cycleDraw(left ? -1 : 1);
+        else cycleMist(left ? -1 : 1);
         return;
       }
       if (ok) items[index]?.run();
@@ -443,6 +464,18 @@ function PauseMenu({
         >
           {index === 4 ? "► " : ""}
           RENDER {DRAW_LABEL[draw]} {draw === "low" ? "20M" : draw === "mid" ? "30M" : "42M"}
+        </button>
+        <button
+          type="button"
+          onMouseEnter={() => setIndex(5)}
+          onClick={() => {
+            setIndex(5);
+            cycleMist(1);
+          }}
+          className={`font-display text-xs font-bold tracking-[0.28em] ${index === 5 ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+        >
+          {index === 5 ? "► " : ""}
+          NEBEL {MIST_LABEL[mist]}
         </button>
         <p className="font-display text-[10px] tracking-[0.2em] text-[#b7aa96]">{padOn ? "XBOX AKTIV · STICK · A · B" : "W S · ENTER · ESC"}</p>
       </div>
