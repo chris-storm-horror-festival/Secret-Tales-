@@ -29,6 +29,77 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
 }
 
 /**
+ * Rasterize a rotated mesh footprint into small world-aligned collision cells.
+ * A world-space AABB is not suitable for a rotated car: it can cover the
+ * parking space beside the vehicle and trap the player at the authored spawn.
+ */
+function orientedFootprint(mesh: THREE.Mesh, cell = 0.45): Block[] {
+  const geometry = mesh.geometry;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  if (!bounds || bounds.isEmpty()) return [];
+
+  const localMin = [bounds.min.x, bounds.min.y, bounds.min.z];
+  const localMax = [bounds.max.x, bounds.max.y, bounds.max.z];
+  const localCenter = localMin.map((value, index) => (value + localMax[index]) * 0.5);
+  const worldAxes = [0, 1, 2].map((axis) =>
+    new THREE.Vector3().setFromMatrixColumn(mesh.matrixWorld, axis).normalize(),
+  );
+  let verticalAxis = 0;
+  for (let axis = 1; axis < 3; axis++) {
+    if (Math.abs(worldAxes[axis].y) > Math.abs(worldAxes[verticalAxis].y)) {
+      verticalAxis = axis;
+    }
+  }
+  const horizontalAxes = [0, 1, 2].filter((axis) => axis !== verticalAxis);
+  const [axisA, axisB] = horizontalAxes;
+
+  const corner = (a: number, b: number) => {
+    const local = [...localCenter];
+    local[axisA] = a;
+    local[axisB] = b;
+    return new THREE.Vector3(local[0], local[1], local[2]).applyMatrix4(mesh.matrixWorld);
+  };
+  const corners = [
+    corner(localMin[axisA], localMin[axisB]),
+    corner(localMax[axisA], localMin[axisB]),
+    corner(localMax[axisA], localMax[axisB]),
+    corner(localMin[axisA], localMax[axisB]),
+  ].map((point) => ({ x: point.x, z: point.z }));
+
+  const minX = Math.min(...corners.map((point) => point.x));
+  const maxX = Math.max(...corners.map((point) => point.x));
+  const minZ = Math.min(...corners.map((point) => point.z));
+  const maxZ = Math.max(...corners.map((point) => point.z));
+  const minCellX = Math.floor(minX / cell);
+  const maxCellX = Math.floor(maxX / cell);
+  const minCellZ = Math.floor(minZ / cell);
+  const maxCellZ = Math.floor(maxZ / cell);
+  if ((maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1) > 40000) return [];
+
+  const inside = (x: number, z: number) => {
+    let hit = false;
+    for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
+      const a = corners[i];
+      const b = corners[j];
+      if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) {
+        hit = !hit;
+      }
+    }
+    return hit;
+  };
+
+  const cells: Block[] = [];
+  for (let iz = minCellZ; iz <= maxCellZ; iz++) {
+    for (let ix = minCellX; ix <= maxCellX; ix++) {
+      if (!inside((ix + 0.5) * cell, (iz + 0.5) * cell)) continue;
+      cells.push({ x: ix * cell, z: iz * cell, w: cell, d: cell });
+    }
+  }
+  return cells;
+}
+
+/**
  * Build collision from the actual vertical surfaces of an authored Blender mesh.
  * This avoids oversized invisible AABB walls across streets and doorways.
  * The rendered mesh stays in the scene; these cells only describe where its
@@ -463,8 +534,15 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
     const carBounds = new THREE.Box3().setFromObject(carObject);
     const carSize = carBounds.getSize(new THREE.Vector3());
     if (!carBounds.isEmpty() && carSize.y > 0.6 && carSize.x > 1.1 && carSize.z > 1.1) {
-      const carBlock = footprint(carBounds, 0.08);
-      if (carBlock) blocks.push(carBlock);
+      const carMesh = carObject as THREE.Mesh;
+      if (carMesh.isMesh && carMesh.geometry) {
+        // Preserve the actual rotated vehicle footprint; its world AABB covers
+        // too much of the parking area and intersects Kiko's side spawn point.
+        blocks.push(...orientedFootprint(carMesh));
+      } else {
+        const carBlock = footprint(carBounds, 0.08);
+        if (carBlock) blocks.push(carBlock);
+      }
     }
   }
 
