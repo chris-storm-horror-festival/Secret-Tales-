@@ -338,7 +338,7 @@ function TitleMenu({
         </div>
       )) : null}
       {panel === "load" ? panelShell("Load Game", (
-        <p className="text-sm leading-relaxed text-[#c7b5a4]">No game save is connected yet. Start a new game to enter Bergheim or Katzenelnbogen.</p>
+        <p className="text-sm leading-relaxed text-[#c7b5a4]">No game save is connected yet. Start a new game and choose the Epilog test map or Chapter 1: Katzenelnbogen.</p>
       )) : null}
       {panel === "credits" ? panelShell("Credits", (
         <div className="space-y-2 text-sm leading-relaxed text-[#c7b5a4]">
@@ -618,7 +618,7 @@ export function LastStop() {
   const engineRef = useRef<NightEngine | null>(null);
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [ready, setReady] = useState(false);
-  // Chapter 1 (Bergheim) is intentionally hidden, not deleted. Re-enable by changing this default.
+  // Bergheim remains legacy/internal only. The playable Chapter 1 is Katzenelnbogen.
   const [selectedMap, setSelectedMap] = useState<MapId>("epilog");
   const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>("normal");
   const [loadedMap, setLoadedMap] = useState<MapId | null>(null);
