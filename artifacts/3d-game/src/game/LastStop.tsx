@@ -505,20 +505,20 @@ function BootScreen({
   const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
   const loadingQuotes = [
     {
-      text: "„Seid nüchtern, wachet; euer Widersacher, der Teufel, geht umher wie ein brüllender Löwe und sucht, wen er verschlinge. Dem widerstehet standhaft im Glauben.“",
-      ref: "1. Petrus 5,8–9",
+      text: "„Ziehet an die ganze Waffenrüstung Gottes, damit ihr zu bestehen vermöget wider die Listen des Teufels. Denn unser Kampf ist nicht wider Fleisch und Blut, sondern wider die Fürstentümer, wider die Gewalten, wider die Weltbeherrscher dieser Finsternis, wider die geistlichen Mächte der Bosheit in den himmlischen Örtern. Deshalb nehmet die ganze Waffenrüstung Gottes, auf daß ihr an dem bösen Tage zu widerstehen und, nachdem ihr alles ausgerichtet habt, zu stehen vermöget.“",
+      ref: "Epheser 6,11–13",
     },
     {
-      text: "„Habet nicht Gemeinschaft mit den unfruchtbaren Werken der Finsternis, vielmehr aber strafet sie auch. Alles aber, was bloßgestellt wird, wird durch das Licht offenbar gemacht.“",
-      ref: "Epheser 5,11–13",
+      text: "„Und es entstand ein Kampf in dem Himmel: Michael und seine Engel kämpften mit dem Drachen. Und der Drache kämpfte und seine Engel; und sie siegten nicht ob, auch wurde ihre Stätte nicht mehr gefunden in dem Himmel. Und es wurde geworfen der große Drache, die alte Schlange, welcher Teufel und Satan genannt wird, der den ganzen Erdkreis verführt, auf die Erde.“",
+      ref: "Offenbarung 12,7–9",
     },
     {
-      text: "„Sehet zu, daß euch niemand verführe! Denn viele werden unter meinem Namen kommen und sagen: Ich bin’s! – und sie werden viele verführen.“",
-      ref: "Markus 13,5–6",
+      text: "„Seid nüchtern, wachet; euer Widersacher, der Teufel, geht umher wie ein brüllender Löwe und sucht, wen er verschlinge. Dem widerstehet standhaft im Glauben, da ihr wisset, daß dieselben Leiden sich an eurer Brüderschaft in der Welt vollziehen. Der Gott aller Gnade aber, der euch berufen hat zu seiner ewigen Herrlichkeit in Christo Jesu, er selbst wird euch, nachdem ihr eine kleine Zeit gelitten, vollkommen machen, befestigen, stärken, gründen.“",
+      ref: "1. Petrus 5,8–10",
     },
     {
-      text: "„Gott ist Licht und gar keine Finsternis ist in ihm. Wenn wir aber in dem Lichte wandeln, wie er in dem Lichte ist, so haben wir Gemeinschaft miteinander.“",
-      ref: "1. Johannes 1,5–7",
+      text: "„Wer im Schirm des Höchsten sitzt, wird bleiben im Schatten des Allmächtigen. Ich sage von Jehova: Meine Zuflucht und meine Burg; mein Gott, auf ihn will ich vertrauen. Denn er wird dich erretten von der Schlinge des Vogelstellers, von der verderblichen Pest. Mit seinen Fittichen wird er dich decken, und du wirst Zuflucht finden unter seinen Flügeln; Schild und Tartsche ist seine Wahrheit.“",
+      ref: "Psalm 91,1–4",
     },
   ];
   const quote = loadingQuotes[Math.min(loadingQuotes.length - 1, Math.floor(progress / 26))];
