@@ -536,8 +536,32 @@ export function prepareEpilog(root: THREE.Group): MapPack {
 
   // The car is about 6.3 units long and 2.7 units high. Put Kiko just outside
   // its passenger-side footprint, on the authored gravel parking surface.
+  const carSize = carBounds.getSize(new THREE.Vector3());
+  // Keep Kiko outside the vehicle footprint with a gap proportional to the
+  // authored car size, rather than relying on a fixed world-space offset.
+  const sideGap = Math.max(2.2, Math.min(3.8, carSize.x * 0.9));
+
+  // Prefer the Blender reference mannequin included in the Epilog map.
+  // Its world-space bounds are the authoritative character scale for this map.
+  let guide: THREE.Object3D | null = null;
+  root.traverse((object) => {
+    if (guide || !/kiko/i.test(object.name)) return;
+    if (/löschen|hilfe|height|größe|reference|mannequin/i.test(object.name)) guide = object;
+  });
+  let characterHeight = 2.2;
+  if (guide) {
+    guide.updateWorldMatrix(true, true);
+    const guideBounds = new THREE.Box3().setFromObject(guide);
+    const guideHeight = guideBounds.getSize(new THREE.Vector3()).y;
+    if (!guideBounds.isEmpty() && Number.isFinite(guideHeight) && guideHeight >= 1.5 && guideHeight <= 3.2) {
+      characterHeight = guideHeight;
+    }
+    // The mannequin is only a scale reference; never render it as a second Kiko.
+    guide.visible = false;
+  }
+
   const spawn = {
-    x: carBounds.max.x + 3.2,
+    x: carBounds.max.x + sideGap,
     y: Math.max(0.08, carBounds.min.y),
     z: center.z,
     yaw: -Math.PI / 2,
@@ -545,7 +569,7 @@ export function prepareEpilog(root: THREE.Group): MapPack {
 
   const pack = prepareKatzenelnbogen(root, {
     spawn,
-    characterHeight: 1.95,
+    characterHeight,
     includeWalkableBounds: true,
   });
   pack.anchors.car.copy(center);
