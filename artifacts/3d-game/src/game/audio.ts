@@ -196,7 +196,25 @@ async function startWind(audio: AudioContext) {
   }
 }
 
-export function stepFeet(gait: string, dt: number) {
+export type FootstepSurface = "default" | "grass" | "metal" | "wood" | "carpet" | "blood";
+
+export function classifyFootstepSurface(label: string): FootstepSurface {
+  const value = label.toLowerCase();
+  if (/carpet|teppich|rug/.test(value)) return "carpet";
+  if (/blood|blut|slime/.test(value)) return "blood";
+  if (/grass|gras|lawn|meadow|wiese/.test(value)) return "grass";
+  if (/metal|metall|steel|iron|grate|gitter|rail/.test(value)) return "metal";
+  if (/wood|holz|plank|planke|timber|board/.test(value)) return "wood";
+  // Snow, asphalt, concrete, stone, gravel and unlabelled floors use the
+  // neutral hard-floor samples supplied in the pack.
+  return "default";
+}
+
+export function stepFeet(
+  gait: string,
+  dt: number,
+  getSurface: FootstepSurface | (() => FootstepSurface) = "default",
+) {
   if (gait === "idle" || gait === "shove") {
     stepClock = Math.min(stepClock, 0.12);
     return;
@@ -207,6 +225,29 @@ export function stepFeet(gait: string, dt: number) {
   stepClock += dt;
   if (stepClock < interval) return;
   stepClock = 0;
+
+  const surface = typeof getSurface === "function" ? getSurface() : getSurface;
+  const variant = gait === "run" ? "hard" : "soft";
+  const footstepUrl = FOOTSTEP_SOUNDS[surface]?.[variant] ?? FOOTSTEP_SOUNDS.default[variant];
+  const packedFootstep = clipCache.get(footstepUrl);
+  if (packedFootstep) {
+    const src = audio.createBufferSource();
+    const gain = audio.createGain();
+    src.buffer = packedFootstep;
+    src.playbackRate.value = (gait === "run" ? 1.08 : gait === "sneak" ? 0.84 : 0.96) + Math.random() * 0.05;
+    gain.gain.value = gait === "sneak" ? 0.22 : gait === "run" ? 0.48 : 0.34;
+    src.connect(gain);
+    gain.connect(sfx);
+    src.start();
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+    };
+    return;
+  }
+
+  // Keep the procedural crunch as a fallback while pack samples preload or
+  // when a browser cannot decode an individual MP3.
   const src = audio.createBufferSource();
   src.buffer = steps[stepPick % steps.length];
   stepPick += 1;
@@ -460,6 +501,54 @@ const CLIPS = {
 
 export type ClipName = keyof typeof CLIPS;
 
+const packAsset = (name: string) => gameAsset(`/audio/soundpack/SH-Sound/${name}`);
+
+// The new pack provides five menu blips, several door/key variations and
+// phone pickup sounds. Other existing effects remain available as fallbacks.
+const PACK_CLIPS: Partial<Record<ClipName, string[]>> = {
+  menuClick: [
+    "SH Menu Blip 01.mp3",
+    "SH Menu Blip 02.mp3",
+    "SH Menu Blip 03.mp3",
+    "SH Menu Blip 04.mp3",
+    "SH Menu Blip 05.mp3",
+  ].map(packAsset),
+  menuOpen: [packAsset("SH Start Game.mp3")],
+  menuClose: [packAsset("SH Map Open Close.mp3"), packAsset("SH Menu Blip 04.mp3")],
+  pickup: ["SH Used Key 01.mp3", "SH Used Key 02.mp3", "SH Used Key 03.mp3"].map(packAsset),
+  phone: [packAsset("SH Phone Pick Up.mp3"), packAsset("SH Phone.mp3")],
+  door: ["SH Door Open 01.mp3", "SH Door Open 03.mp3", "SH Door Open Close 01.mp3"].map(packAsset),
+  slam: ["SH Door Close 01.mp3", "SH Door Close 03.mp3", "SH Door Close 05.mp3"].map(packAsset),
+  key: ["SH Door Unlock 01.mp3", "SH Door Unlock 02.mp3", "SH Used Key 03.mp3"].map(packAsset),
+};
+
+const FOOTSTEP_SOUNDS: Record<FootstepSurface, { soft: string; hard: string }> = {
+  default: {
+    soft: packAsset("SH Footstep Soft.mp3"),
+    hard: packAsset("SH Footstep Hard.mp3"),
+  },
+  grass: {
+    soft: packAsset("SH Footstep Grass Soft.mp3"),
+    hard: packAsset("SH Footstep Grass Hard.mp3"),
+  },
+  metal: {
+    soft: packAsset("SH Footstep Metal Soft.mp3"),
+    hard: packAsset("SH Footstep Metal Hard.mp3"),
+  },
+  wood: {
+    soft: packAsset("SH Footstep Wood Soft.mp3"),
+    hard: packAsset("SH Footstep Wood Hard.mp3"),
+  },
+  carpet: {
+    soft: packAsset("SH Footstep Carpet Soft.mp3"),
+    hard: packAsset("SH Footstep Carpet Hard.mp3"),
+  },
+  blood: {
+    soft: packAsset("SH Footstep Blood Soft.mp3"),
+    hard: packAsset("SH Footstep Blood Hard.mp3"),
+  },
+};
+
 const MENU: Partial<Record<ClipName, { offset: number; dur: number; gain: number }>> = {
   menuClick: { offset: 0.22, dur: 0.52, gain: 2.35 },
   menuOpen: { offset: 0.08, dur: 0.52, gain: 3.15 },
@@ -537,14 +626,16 @@ export function playClip(name: ClipName, peak = 0.72) {
   const audio = ensure();
   if (!audio || !sfx || muted) return;
   if (audio.state === "suspended") void audio.resume().catch(() => {});
-  const url = CLIPS[name];
+  const choices = PACK_CLIPS[name];
+  const url = choices?.[Math.floor(Math.random() * choices.length)] ?? CLIPS[name];
+  const fallbackUrl = CLIPS[name];
   const now = audio.currentTime;
   const play = (buf: AudioBuffer) => {
     if (!sfx || muted) return;
     const src = audio.createBufferSource();
     src.buffer = buf;
     const gain = audio.createGain();
-    const spec = MENU[name];
+    const spec = url === fallbackUrl ? MENU[name] : undefined;
     const usable = Boolean(spec && buf.duration > spec.offset + 0.2);
     const loud = usable && spec ? spec.gain : spec ? 1.15 : peak;
     gain.gain.setValueAtTime(loud, now);
@@ -572,7 +663,17 @@ export function playClip(name: ClipName, peak = 0.72) {
     return;
   }
   play(uiClick(audio));
-  void loadClip(audio, url);
+  void loadClip(audio, url).then((buf) => {
+    if (buf) {
+      play(buf);
+      return;
+    }
+    if (url !== fallbackUrl) {
+      void loadClip(audio, fallbackUrl).then((fallback) => {
+        if (fallback) play(fallback);
+      });
+    }
+  });
 }
 
 let menuVoice: AudioBufferSourceNode | null = null;
@@ -595,7 +696,11 @@ let clickBuf: AudioBuffer | null = null;
 export function preloadSfx() {
   const audio = ensure();
   if (!audio) return;
-  for (const url of Object.values(CLIPS)) void loadClip(audio, url);
+  const packClips = Object.values(PACK_CLIPS).flat();
+  const footsteps = Object.values(FOOTSTEP_SOUNDS).flatMap((surface) => [surface.soft, surface.hard]);
+  for (const url of new Set([...Object.values(CLIPS), ...packClips, ...footsteps])) {
+    void loadClip(audio, url);
+  }
 }
 
 async function loadClip(audio: AudioContext, url: string) {
