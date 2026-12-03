@@ -599,73 +599,47 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
   };
 }
 
-/** Prepare the uploaded Epilog test map with Kiko placed beside its authored car. */
+/** Prepare the uploaded Epilog test map with Kiko starting on the parking area. */
 export function prepareEpilog(root: THREE.Group): MapPack {
   root.updateWorldMatrix(true, true);
-  const car =
-    root.getObjectByName("Auto (Test Kollision)") ??
-    root.getObjectByName("Auto") ??
-    root.getObjectByName("Car") ??
-    root.getObjectByName("Fahrzeug");
-  if (!car) throw new Error("Die Epilog-Karte enthält das Testauto nicht.");
 
-  car.updateWorldMatrix(true, true);
-  const carBounds = new THREE.Box3().setFromObject(car);
-  if (carBounds.isEmpty()) throw new Error("Das Testauto in der Epilog-Karte hat keine gültige Geometrie.");
-  const center = carBounds.getCenter(new THREE.Vector3());
-  const carSize = carBounds.getSize(new THREE.Vector3());
+  // The Epilog must remain playable even when the imported vehicle node is
+  // unnamed or renamed by a GLB exporter. Kiko starts on the parking surface,
+  // so loading never depends on finding the test car.
+  const parkingFallback = new THREE.Vector3(174.6, 0.12, 156.98);
+  let parking: THREE.Object3D | null = null;
+  root.traverse((object) => {
+    if (parking) return;
+    const mesh = object as THREE.Mesh;
+    const label = `${object.name} ${mesh.geometry?.name ?? ""}`.toLowerCase();
+    if (/parkplatz|park.?platz|parklatz|schotter.*park|park.*schotter/i.test(label)) {
+      parking = object;
+    }
+  });
 
-  // The vehicle's local Y axis is its narrow side in the uploaded GLB.
-  // Use that transformed axis to put Kiko next to a door, not beyond the
-  // front or rear corner of the car.
-  const side = new THREE.Vector3().setFromMatrixColumn(car.matrixWorld, 1);
-  side.y = 0;
-  if (side.lengthSq() < 1e-5) side.set(1, 0, 0);
-  side.normalize();
-
-  // Face the parking area when choosing which side of the car to use.
-  const parking = root.getObjectByName("Schotter Parklatz (begebar)");
+  const spawnPosition = parkingFallback.clone();
   if (parking) {
     parking.updateWorldMatrix(true, true);
-    const parkingCenter = new THREE.Box3().setFromObject(parking).getCenter(new THREE.Vector3());
-    const towardParking = parkingCenter.sub(center);
-    towardParking.y = 0;
-    if (towardParking.lengthSq() > 1e-5 && side.dot(towardParking) < 0) side.negate();
-  }
-
-  let halfWidth = Math.min(carSize.x, carSize.z) * 0.5;
-  const carMesh = car as THREE.Mesh;
-  if (carMesh.isMesh && carMesh.geometry) {
-    if (!carMesh.geometry.boundingBox) carMesh.geometry.computeBoundingBox();
-    const localBounds = carMesh.geometry.boundingBox;
-    if (localBounds) {
-      const localWidth = localBounds.max.y - localBounds.min.y;
-      const worldYScale = new THREE.Vector3().setFromMatrixColumn(car.matrixWorld, 1).length();
-      if (Number.isFinite(localWidth * worldYScale) && localWidth > 0) {
-        halfWidth = (localWidth * worldYScale) * 0.5;
-      }
+    const parkingBounds = new THREE.Box3().setFromObject(parking);
+    if (!parkingBounds.isEmpty()) {
+      const center = parkingBounds.getCenter(new THREE.Vector3());
+      spawnPosition.set(center.x, Math.max(0.08, parkingBounds.min.y), center.z);
     }
   }
 
-  const gap = 1.25;
-  const spawnPosition = center.clone().addScaledVector(side, halfWidth + gap);
-  const facingCar = side.clone().negate();
   const spawn = {
     x: spawnPosition.x,
-    y: Math.max(0.08, carBounds.min.y),
+    y: spawnPosition.y,
     z: spawnPosition.z,
-    yaw: Math.atan2(facingCar.x, facingCar.z),
+    // Face into the parking area; movement and camera can be adjusted in-game.
+    yaw: 0,
   };
 
-  // No Kiko guide mesh is present in this uploaded map. Derive a human-scale
-  // height from the measured vehicle height instead of applying an unrelated
-  // scale from another map.
-  const characterHeight = THREE.MathUtils.clamp(carSize.y * 0.66, 1.8, 2.2);
   const pack = prepareKatzenelnbogen(root, {
     spawn,
-    characterHeight,
+    characterHeight: 2.2,
     includeWalkableBounds: true,
   });
-  pack.anchors.car.copy(center);
+  pack.anchors.car.set(spawn.x, 0, spawn.z);
   return pack;
 }
