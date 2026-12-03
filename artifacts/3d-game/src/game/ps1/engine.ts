@@ -26,7 +26,7 @@ const DAMAGE_MULTIPLIER: Record<Difficulty, number> = { easy: 0.65, normal: 1, h
 
 export type GfxLevel = "low" | "mid" | "high";
 
-const GFX_KEY = "bergheim-gfx";
+const GFX_KEY = "secret-tales-ps1-gfx";
 export type MistLevel = "low" | "normal" | "high" | "ultra";
 const MIST_KEY = "secret-tales-mist";
 const MIST_COUNTS: Record<MistLevel, number> = { low: 18, normal: 30, high: 44, ultra: 58 };
@@ -68,7 +68,7 @@ export function gfxLevel(): GfxLevel {
   } catch {
     // Private mode can block storage. Medium is the fallback.
   }
-  return "mid";
+  return "low";
 }
 
 export function storeGfx(level: GfxLevel) {
