@@ -11,7 +11,7 @@ import {
   type ReadKind,
   type TestId,
 } from "@/game/data";
-import { bossOn, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, startMusic, stepFeet, unlockAudio } from "@/game/audio";
+import { bossOn, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, stepFeet, unlockAudio } from "@/game/audio";
 import { makeActor, stepMarius, swing, type Actor, type Gait } from "@/game/ps1/actors";
 import { disposePs1, ps1, ps1Image, applyPs1, snapUniform } from "@/game/ps1/mat";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
@@ -981,7 +981,6 @@ export class NightEngine {
     this.raf = requestAnimationFrame(loop);
     try {
       unlockAudio();
-      void startMusic();
     } catch {
       // Title screen music starts on the first click if the browser blocks it.
     }
@@ -1009,7 +1008,6 @@ export class NightEngine {
     this.difficulty = difficulty;
     try {
       unlockAudio();
-      void startMusic();
     } catch {
       // Some phones throw if audio is created off a tap. The shift still starts.
     }

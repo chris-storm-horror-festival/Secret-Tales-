@@ -648,8 +648,9 @@ export function LastStop() {
     if (gate === "intro") {
       void startMusic();
       const unlockOnIntroGesture = () => {
+        // unlockAudio resumes the context and requests the already-preloaded
+        // soundtrack. Do not start a second concurrent track load here.
         unlockAudio();
-        void startMusic();
       };
       window.addEventListener("pointerdown", unlockOnIntroGesture, { once: true });
       window.addEventListener("keydown", unlockOnIntroGesture, { once: true });
@@ -660,7 +661,6 @@ export function LastStop() {
     }
     if (gate !== "menu") return;
     unlockAudio();
-    void startMusic();
   }, [gate]);
 
   useEffect(() => {
@@ -681,6 +681,13 @@ export function LastStop() {
   useEffect(() => {
     const request = loadRequest;
     if (!request) return;
+    // Bergheim stays in the repository as an internal legacy archive only.
+    // Reject stale or manually injected selections before the legacy loader branch.
+    if ((request.map as string) === "bergheim") {
+      setBootError("Bergheim ist archiviert und nicht spielbar.");
+      setGate("chapter");
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -1105,6 +1112,11 @@ export function LastStop() {
   }
 
   function loadSelectedMap(mapToLoad: MapId) {
+    if ((mapToLoad as string) === "bergheim") {
+      setBootError("Bergheim ist archiviert und nicht spielbar.");
+      setGate("chapter");
+      return;
+    }
     unlockAudio();
     setSelectedMap(mapToLoad);
     const engine = engineRef.current;

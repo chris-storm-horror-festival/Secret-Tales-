@@ -202,7 +202,7 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
       const childSize = childBox.getSize(new THREE.Vector3());
       if (childSize.y <= 1.1) return;
       const structuralChild =
-        /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
+        /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel|planke|railing|rail|barrier/i.test(label);
       if (structuralChild) {
         childMesh.visible = true;
         const exactWalls = wallCollision(childMesh);
@@ -415,7 +415,7 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
     // wall triangles instead of filling the entire object AABB with an invisible
     // rectangle. This preserves doorways, alleys and the visible wall outline.
     const structuralCollider =
-      /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
+      /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel|planke|railing|rail|barrier/i.test(label);
     if (
       !groupedCollisionMeshes.has(mesh) &&
       (isBuilding || isHardProp || collisionShape) &&

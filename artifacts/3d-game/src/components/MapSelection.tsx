@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { gameAsset } from "@/game/assets";
-export type MapId = "katzenelnbogen" | "epilog" | "bergheim";
+export type MapId = "epilog" | "katzenelnbogen";
 type Difficulty = "easy" | "normal" | "hard";
 
 type DifficultySelectionProps = {

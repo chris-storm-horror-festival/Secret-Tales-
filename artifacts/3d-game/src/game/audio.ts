@@ -646,6 +646,7 @@ let musicBoss = false;
 let musicReady = false;
 let musicGen = 0;
 const musicCache = new Map<string, AudioBuffer>();
+let musicStartTask: Promise<void> | null = null;
 
 async function loadTrack(audio: AudioContext, url: string): Promise<AudioBuffer | null> {
   const hit = musicCache.get(url);
@@ -706,12 +707,21 @@ export async function startMusic() {
   musicReady = true;
   musicBoss = false;
   if (musicSrc) return;
+  // Make startMusic idempotent. The intro, first user gesture and engine boot
+  // can all request music in quick succession; they must share one track load.
+  if (musicStartTask) return musicStartTask;
+
   const gen = ++musicGen;
-  await nextRandom(gen);
-  if (!musicSrc && !musicBoss) {
-    musicReady = false;
-    await nextRandom();
-  }
+  musicStartTask = (async () => {
+    await nextRandom(gen);
+    if (!musicSrc && !musicBoss && !muted && !stingHold) {
+      // Retry once if the selected asset could not be decoded or fetched.
+      await nextRandom(++musicGen);
+    }
+  })().finally(() => {
+    musicStartTask = null;
+  });
+  return musicStartTask;
 }
 
 export function bossOn() {
