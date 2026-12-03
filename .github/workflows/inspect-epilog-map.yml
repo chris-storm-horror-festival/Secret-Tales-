@@ -62,7 +62,7 @@ jobs:
           def point(m,p):
               x,y,z=p
               return (m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14])
-          def mesh_bounds(node):
+          def mesh_bounds(node, node_id):
               mi=[float("inf")]*3; ma=[float("-inf")]*3
               mesh=meshes[node["mesh"]]
               for prim in mesh.get("primitives",[]):
@@ -73,12 +73,11 @@ jobs:
                       for x in (lo[0],hi[0]):
                         for y in (lo[1],hi[1]):
                           for z in (lo[2],hi[2]):
-                            v=point(wm(node_index[node]),(x,y,z))
+                            v=point(wm(node_id),(x,y,z))
                             for k in range(3): mi[k]=min(mi[k],v[k]); ma[k]=max(ma[k],v[k])
               if not math.isfinite(mi[0]): return None
               return {"min":[round(x,3) for x in mi],"max":[round(x,3) for x in ma],"size":[round(ma[k]-mi[k],3) for k in range(3)]}
-          node_index={id(n):i for i,n in enumerate(nodes)}
-          def path_name(i):
+                    def path_name(i):
               out=[nodes[i].get("name",f"node_{i}")]
               while i in parents:
                   i=parents[i]; out.append(nodes[i].get("name",f"node_{i}"))
@@ -91,7 +90,7 @@ jobs:
               text=path_name(i)
               if pat.search(text) or "extras" in n:
                   info={"node":i,"path":text,"mesh":n.get("mesh"),"translation":n.get("translation"),"scale":n.get("scale"),"rotation":n.get("rotation"),"extras":n.get("extras")}
-                  if "mesh" in n: info["worldBounds"]=mesh_bounds(n)
+                  if "mesh" in n: info["worldBounds"]=mesh_bounds(n,i)
                   print(json.dumps(info,ensure_ascii=False))
           print("BUFFER_VIEWS",len(json_chunk.get("bufferViews",[])),"ACCESSORS",len(accessors))
           PY
