@@ -543,11 +543,13 @@ export function prepareEpilog(root: THREE.Group): MapPack {
 
   // Prefer the Blender reference mannequin included in the Epilog map.
   // Its world-space bounds are the authoritative character scale for this map.
-  let guide: THREE.Object3D | null = null;
+  const guideCandidates: THREE.Object3D[] = [];
   root.traverse((object) => {
-    if (guide || !/kiko/i.test(object.name)) return;
-    if (/löschen|hilfe|height|größe|reference|mannequin/i.test(object.name)) guide = object;
+    if (/kiko/i.test(object.name) && /löschen|hilfe|height|größe|reference|mannequin/i.test(object.name)) {
+      guideCandidates.push(object);
+    }
   });
+  const guide = guideCandidates[0] ?? null;
   let characterHeight = 2.2;
   if (guide) {
     guide.updateWorldMatrix(true, true);
