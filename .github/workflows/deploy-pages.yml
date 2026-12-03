@@ -60,13 +60,62 @@ jobs:
               image = Image.open(source_dir / source).convert("RGB")
               image = ImageOps.fit(image, (960, 720), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
               image.save(out / target, "WEBP", quality=80, method=6)
-          for name, size in [
-              ("health-bar.webp", (768, 256)),
-              ("inventory-panel.webp", (960, 540)),
-          ]:
-              image = Image.open(out / name).convert("RGB")
-              image = image.resize(size, Image.Resampling.LANCZOS)
-              image.save(out / name, "WEBP", quality=80, method=6)
+          from collections import deque
+
+          # The supplied healthbar has a flat white matte. Remove only the
+          # near-white region connected to the image edges, preserving the
+          # silver highlights inside the dark frame.
+          health_path = out / "health-bar.webp"
+          image = Image.open(health_path).convert("RGBA")
+          pixels = image.load()
+          width, height = image.size
+          visited = bytearray(width * height)
+          queue = deque()
+
+          def is_matte(x, y):
+              red, green, blue, alpha = pixels[x, y]
+              return alpha > 0 and min(red, green, blue) >= 220 and max(red, green, blue) - min(red, green, blue) <= 35
+
+          for x in range(width):
+              for y in (0, height - 1):
+                  if is_matte(x, y):
+                      visited[y * width + x] = 1
+                      queue.append((x, y))
+          for y in range(height):
+              for x in (0, width - 1):
+                  if is_matte(x, y) and not visited[y * width + x]:
+                      visited[y * width + x] = 1
+                      queue.append((x, y))
+
+          while queue:
+              x, y = queue.popleft()
+              for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                  if 0 <= nx < width and 0 <= ny < height:
+                      key = ny * width + nx
+                      if not visited[key] and is_matte(nx, ny):
+                          visited[key] = 1
+                          queue.append((nx, ny))
+
+          for y in range(height):
+              for x in range(width):
+                  if visited[y * width + x]:
+                      red, green, blue, _ = pixels[x, y]
+                      pixels[x, y] = (red, green, blue, 0)
+
+          alpha = image.getchannel("A")
+          bbox = alpha.getbbox()
+          if bbox:
+              left, top, right, bottom = bbox
+              pad = 5
+              bbox = (max(0, left - pad), max(0, top - pad), min(width, right + pad), min(height, bottom + pad))
+              image = image.crop(bbox)
+          target_height = round(768 * image.height / image.width)
+          image = image.resize((768, target_height), Image.Resampling.LANCZOS)
+          image.save(health_path, "WEBP", lossless=True, method=6)
+
+          inventory = Image.open(out / "inventory-panel.webp").convert("RGB")
+          inventory = inventory.resize((960, 540), Image.Resampling.LANCZOS)
+          inventory.save(out / "inventory-panel.webp", "WEBP", quality=80, method=6)
           PY
           echo "Optimized WebP artwork:"
           file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp
