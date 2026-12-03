@@ -815,6 +815,7 @@ export function LastStop() {
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
             testMode: true,
+            difficulty: request.difficulty,
           });
           await paint("Monster aus Kapitel 1 laden", 96);
           try {
