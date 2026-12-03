@@ -11,7 +11,7 @@ import {
   type ReadKind,
   type TestId,
 } from "@/game/data";
-import { bossOn, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, stepFeet, unlockAudio } from "@/game/audio";
+import { bossOn, classifyFootstepSurface, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, stepFeet, unlockAudio, type FootstepSurface } from "@/game/audio";
 import { makeActor, stepMarius, swing, type Actor, type Gait } from "@/game/ps1/actors";
 import { disposePs1, ps1, ps1Image, applyPs1, snapUniform } from "@/game/ps1/mat";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
@@ -1532,6 +1532,50 @@ export class NightEngine {
     // Prefer the next tread/raised platform when one is directly underneath
     // Kiko; otherwise retain the nearest valid floor below or at his feet.
     return climbY === null ? bestY : Math.max(climbY, bestY);
+  }
+
+  private footstepSurfaceAtPlayer(): FootstepSurface {
+    this.groundRaycaster.near = 0;
+    this.groundRaycaster.far = 1.6;
+    this.groundRaycaster.set(
+      this.groundOrigin.set(this.player.x, this.player.y + 0.85, this.player.z),
+      this.groundDown,
+    );
+
+    // Road surfaces are tested first, matching the engine's ground-height
+    // priority. Other walkable meshes provide material-specific terrain hits.
+    for (const surfaces of [this.roadSurfaces, this.walkables]) {
+      if (!surfaces.length) continue;
+      const hits = this.groundRaycaster.intersectObjects(surfaces, false);
+      for (const hit of hits) {
+        if (!hit.face) continue;
+        const normal = hit.face.normal
+          .clone()
+          .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+          .normalize();
+        if (Math.abs(normal.y) < 0.48) continue;
+
+        const labels: string[] = [];
+        let object: THREE.Object3D | null = hit.object;
+        while (object) {
+          if (object.name) labels.push(object.name);
+          object = object.parent;
+        }
+
+        const mesh = hit.object as THREE.Mesh;
+        if (mesh.geometry?.name) labels.push(mesh.geometry.name);
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const material = (materials[hit.face.materialIndex] ?? materials[0]) as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        if (material) {
+          if (material.name) labels.push(material.name);
+          if (material.map?.name) labels.push(material.map.name);
+        }
+        return classifyFootstepSurface(labels.join(" "));
+      }
+    }
+    return "default";
   }
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
@@ -3536,7 +3580,7 @@ export class NightEngine {
     this.fadeAreaProps(dt);
     this.fadePrints(dt);
     this.updateGroundFlakes(dt);
-    stepFeet(this.gait, dt);
+    stepFeet(this.gait, dt, () => this.footstepSurfaceAtPlayer());
     this.moveCustomer(dt);
     this.stepReaper(dt);
     this.updateReflection();
