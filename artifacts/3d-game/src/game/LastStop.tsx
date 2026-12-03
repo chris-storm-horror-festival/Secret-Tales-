@@ -1069,7 +1069,8 @@ export function LastStop() {
         if (!dead) {
           setBootError(`Laden fehlgeschlagen: ${detail.slice(0, 220)}`);
           setBoot("Laden fehlgeschlagen");
-          setGate("select");
+          // Keep the chapter picker open so the failed map can be retried directly.
+          setGate("chapter");
         }
       }
     })();
@@ -1171,6 +1172,7 @@ export function LastStop() {
           onConfirm={() => loadSelectedMap(selectedMap)}
           onBack={backFromMapPicker}
           padOn={snap.padOn}
+          error={bootError}
         />
       ) : null}
 
