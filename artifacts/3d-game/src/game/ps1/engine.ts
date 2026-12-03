@@ -592,6 +592,11 @@ export class NightEngine {
       depth: true,
     });
     this.renderer.setPixelRatio(1);
+    // Global Secret Tales winter-film grade: strongly desaturated, cool
+    // blue-grey mids, restrained contrast and slightly lowered exposure.
+    // Applied to the WebGL canvas only, so menus and HUD remain crisp.
+    this.renderer.domElement.style.filter =
+      "grayscale(0.78) sepia(0.18) hue-rotate(178deg) saturate(0.72) contrast(0.94) brightness(0.94)";
     this.renderer.shadowMap.enabled = false;
     this.renderer.setClearColor(this.testMode ? 0x514d55 : 0xc8d2dc);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
