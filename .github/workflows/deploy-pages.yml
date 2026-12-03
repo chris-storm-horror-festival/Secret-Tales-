@@ -35,18 +35,49 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Extract Secret Tales WebP artwork
+      - name: Extract and optimize Secret Tales artwork
         working-directory: artifacts/3d-game
         run: |
+          python3 -m pip install --quiet Pillow
           ASSET_DIR="$(mktemp -d)"
           unzip -o ../../secret_tales_all_web_assets_and_intro.zip -d "$ASSET_DIR"
           mkdir -p public/images
-          cp "$ASSET_DIR/intro_loadscreen.webp" public/images/intro-loadscreen.webp
-          cp "$ASSET_DIR/title_menu.webp" public/images/title-menu.webp
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
-          echo "Integrated WebP assets:"
+          python3 - <<'PY'
+          from PIL import Image, ImageOps
+          from pathlib import Path
+
+          out = Path("public/images")
+          # Full-screen plates are cropped to a true 4:3 frame and reduced to a
+          # classic low-resolution size. UI panels keep their natural proportions.
+          for source, target in [
+              ("intro_loadscreen.webp", "intro-loadscreen.webp"),
+              ("title_menu.webp", "title-menu.webp"),
+          ]:
+              image = Image.open(Path("$ASSET_DIR") / source).convert("RGB")
+              image = ImageOps.fit(image, (960, 720), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+              image.save(out / target, "WEBP", quality=80, method=6)
+          for name, size in [
+              ("health-bar.webp", (768, 256)),
+              ("inventory-panel.webp", (960, 540)),
+          ]:
+              image = Image.open(out / name).convert("RGB")
+              image = image.resize(size, Image.Resampling.LANCZOS)
+              image.save(out / name, "WEBP", quality=80, method=6)
+          PY
+          echo "Optimized WebP artwork:"
           file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp
+      - name: Split Katzenelnbogen V5 for reliable browser delivery
+        working-directory: artifacts/3d-game
+        run: |
+          MODEL="public/models/katzenelnbogen-v5-optimized.glb.gz"
+          split -b 18m -d -a 2 "$MODEL" "$MODEL.part"
+          PARTS=(${MODEL}.part*)
+          test "${#PARTS[@]}" -eq 5
+          echo "Generated V5 map chunks:"
+          ls -lh "${MODEL}.part"*
+          rm "$MODEL"
       - name: Build game
         working-directory: artifacts/3d-game
         env:
