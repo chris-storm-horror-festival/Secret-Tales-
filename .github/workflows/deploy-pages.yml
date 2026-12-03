@@ -44,6 +44,8 @@ jobs:
           mkdir -p public/images
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
+          cp ../../Schneeflocke_10x10.webp public/images/snowflake-10x10.webp
+          cp ../../Schneeflocke_64x64.webp public/images/snowflake-64x64.webp
           ASSET_DIR="$ASSET_DIR" python3 - <<'PY'
           import os
           from PIL import Image, ImageOps
@@ -117,8 +119,8 @@ jobs:
           inventory = inventory.resize((960, 540), Image.Resampling.LANCZOS)
           inventory.save(out / "inventory-panel.webp", "WEBP", quality=80, method=6)
           PY
-          echo "Optimized WebP artwork:"
-          file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp
+          echo "Optimized WebP artwork and authored snowflake textures:"
+          file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp public/images/snowflake-10x10.webp public/images/snowflake-64x64.webp
       - name: Split Katzenelnbogen V5 for reliable browser delivery
         working-directory: artifacts/3d-game
         run: |
