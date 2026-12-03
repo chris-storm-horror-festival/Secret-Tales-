@@ -504,10 +504,22 @@ function BootScreen({
 }) {
   const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
   const loadingQuotes = [
-    { text: "„Widersteht dem Teufel“", ref: "Jakobus 4,7" },
-    { text: "„wie ein brüllender Löwe“", ref: "1. Petrus 5,8" },
-    { text: "„Vater der Lüge“", ref: "Johannes 8,44" },
-    { text: "„List des Teufels“", ref: "Epheser 6,11" },
+    {
+      text: "„Seid nüchtern, wachet; euer Widersacher, der Teufel, geht umher wie ein brüllender Löwe und sucht, wen er verschlinge. Dem widerstehet standhaft im Glauben.“",
+      ref: "1. Petrus 5,8–9",
+    },
+    {
+      text: "„Habet nicht Gemeinschaft mit den unfruchtbaren Werken der Finsternis, vielmehr aber strafet sie auch. Alles aber, was bloßgestellt wird, wird durch das Licht offenbar gemacht.“",
+      ref: "Epheser 5,11–13",
+    },
+    {
+      text: "„Sehet zu, daß euch niemand verführe! Denn viele werden unter meinem Namen kommen und sagen: Ich bin’s! – und sie werden viele verführen.“",
+      ref: "Markus 13,5–6",
+    },
+    {
+      text: "„Gott ist Licht und gar keine Finsternis ist in ihm. Wenn wir aber in dem Lichte wandeln, wie er in dem Lichte ist, so haben wir Gemeinschaft miteinander.“",
+      ref: "1. Johannes 1,5–7",
+    },
   ];
   const quote = loadingQuotes[Math.min(loadingQuotes.length - 1, Math.floor(progress / 26))];
 
@@ -603,7 +615,7 @@ function BootScreen({
         <div className="relative h-full w-full">
           <div className="absolute inset-x-5 bottom-[18%] text-center sm:bottom-[20%]">
             <p className="font-display text-sm tracking-[0.08em] text-[#d8d1c8] sm:text-base">{quote.text}</p>
-            <p className="mt-3 font-display text-[10px] tracking-[0.22em] text-[#918a82]">({quote.ref} · ELBERFELDER)</p>
+            <p className="mt-3 font-display text-[10px] tracking-[0.22em] text-[#918a82]">({quote.ref} · ELBERFELDER 1871)</p>
             {error ? <p className="mt-4 font-display text-xs text-[#b7aa96]">{error}</p> : null}
           </div>
           <div className="absolute inset-x-0 bottom-0 h-[5px] bg-[#292725]">
