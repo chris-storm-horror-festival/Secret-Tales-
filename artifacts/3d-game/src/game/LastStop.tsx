@@ -314,7 +314,7 @@ function TitleMenu({
       <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
       {panel === "main" ? (
         <>
-          <nav className="absolute left-1/2 top-[31%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
+          <nav className="absolute left-1/2 top-1/2 z-10 flex w-[min(92%,380px)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
             {menu.map(menuButton)}
           </nav>
           <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/65">
@@ -572,7 +572,7 @@ function BootScreen({
   if (gate === "menu" || gate === "shelf" || gate === "select") return null;
 
   return (
-    <div className={`fixed inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
+    <div className={`absolute inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
       {gate === "intro" ? (
         <div className="absolute inset-0 overflow-hidden bg-white">
           <img
@@ -704,62 +704,88 @@ export function LastStop() {
       start: number,
       span: number,
     ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
-      const response = await fetch(gameAsset(path), {
-        cache: "force-cache",
-        signal: loadAbort.signal,
-      });
-      if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
-
-      const contentLength = Number(response.headers.get("content-length") ?? 0);
-      const contentEncoding = response.headers.get("content-encoding");
       const isGzipAsset = path.toLowerCase().endsWith(".gz");
-      // Browsers transparently decode HTTP Content-Encoding: gzip. Some hosts
-      // retain the compressed Content-Length while fetch() exposes decoded bytes.
-      // Never allocate a fixed-size buffer from that possibly stale length for .gz.
-      const canStreamIntoBuffer =
-        !isGzipAsset &&
-        Boolean(response.body) &&
-        Number.isSafeInteger(contentLength) &&
-        contentLength > 0 &&
-        (!contentEncoding || contentEncoding === "identity");
-
       let data: ArrayBuffer;
-      if (canStreamIntoBuffer && response.body) {
-        // Allocate exactly one GLB buffer and stream the response directly into it.
-        // This avoids keeping an array of chunks plus a second full-size copy.
-        const bytes = new Uint8Array(contentLength);
-        const reader = response.body.getReader();
+
+      // GitHub Pages may fail to serve the single large .gz map reliably.
+      // Fetch five smaller static pieces and reassemble the original gzip stream.
+      if (path === "/models/katzenelnbogen-v5-optimized.glb.gz") {
+        const partLengths = [18_874_368, 18_874_368, 18_874_368, 18_874_368, 12_660_554];
+        const totalBytes = partLengths.reduce((sum, size) => sum + size, 0);
+        const assembled = new Uint8Array(totalBytes);
         let received = 0;
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (received + value.byteLength > contentLength) {
-              throw new Error(`Die Modelldatei ist größer als angekündigt: ${path}`);
-            }
-            bytes.set(value, received);
-            received += value.byteLength;
-            if (!dead) {
-              setProgress(start + Math.min(span, Math.round((span * received) / contentLength)));
-            }
+
+        for (let index = 0; index < partLengths.length; index += 1) {
+          const partPath = `${path}.part${String(index).padStart(2, "0")}`;
+          const response = await fetch(gameAsset(partPath), {
+            cache: "force-cache",
+            signal: loadAbort.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`Kartenteil fehlt oder nicht erreichbar (${response.status}): ${partPath}`);
           }
-        } finally {
-          reader.releaseLock();
+          const part = await response.arrayBuffer();
+          if (part.byteLength !== partLengths[index]) {
+            throw new Error(`Kartenteil unvollständig (${part.byteLength}/${partLengths[index]} Byte): ${partPath}`);
+          }
+          assembled.set(new Uint8Array(part), received);
+          received += part.byteLength;
+          if (!dead) setProgress(start + Math.min(span, Math.round((span * received) / totalBytes)));
         }
-        if (received !== contentLength) {
-          throw new Error(`Die Modelldatei wurde unvollständig geladen (${received}/${contentLength} Byte): ${path}`);
-        }
-        data = bytes.buffer;
+
+        data = assembled.buffer;
       } else {
-        // Fallback for hosts that omit Content-Length or apply HTTP compression.
-        data = await response.arrayBuffer();
-        if (!dead) setProgress(start + span);
+        const response = await fetch(gameAsset(path), {
+          cache: "force-cache",
+          signal: loadAbort.signal,
+        });
+        if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
+
+        const contentLength = Number(response.headers.get("content-length") ?? 0);
+        const contentEncoding = response.headers.get("content-encoding");
+        // Browsers transparently decode HTTP Content-Encoding: gzip. Some hosts
+        // retain the compressed Content-Length while fetch() exposes decoded bytes.
+        const canStreamIntoBuffer =
+          !isGzipAsset &&
+          Boolean(response.body) &&
+          Number.isSafeInteger(contentLength) &&
+          contentLength > 0 &&
+          (!contentEncoding || contentEncoding === "identity");
+
+        if (canStreamIntoBuffer && response.body) {
+          const bytes = new Uint8Array(contentLength);
+          const reader = response.body.getReader();
+          let received = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (received + value.byteLength > contentLength) {
+                throw new Error(`Die Modelldatei ist größer als angekündigt: ${path}`);
+              }
+              bytes.set(value, received);
+              received += value.byteLength;
+              if (!dead) {
+                setProgress(start + Math.min(span, Math.round((span * received) / contentLength)));
+              }
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          if (received !== contentLength) {
+            throw new Error(`Die Modelldatei wurde unvollständig geladen (${received}/${contentLength} Byte): ${path}`);
+          }
+          data = bytes.buffer;
+        } else {
+          data = await response.arrayBuffer();
+          if (!dead) setProgress(start + span);
+        }
       }
 
       // GitHub Pages or the browser may transparently decode HTTP gzip.
       // Only run our own gzip decompressor when the downloaded bytes still carry
       // the gzip signature. If the response is already a GLB, keep it as-is.
-      if (path.toLowerCase().endsWith(".gz")) {
+      if (isGzipAsset) {
         const bytes = new Uint8Array(data);
         const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
         const isGlb = bytes.byteLength >= 4 &&
