@@ -50,8 +50,11 @@ jobs:
                 2*x*y-2*z*w, 1-2*x*x-2*z*z, 2*y*z+2*x*w, 0,
                 2*x*z+2*y*w, 2*y*z-2*x*w, 1-2*x*x-2*y*y, 0,
                 0,0,0,1]
-              sm=[s[0],0,0,0,0,s[1],0,0,0,0,s[2],0,t[0],t[1],t[2],1]
-              return mul(rot,sm)
+              sm=[s[0],0,0,0,0,s[1],0,0,0,0,s[2],0,0,0,0,1]
+              # glTF node transforms are composed as Translation * Rotation * Scale.
+              matrix=mul(rot,sm)
+              matrix[12],matrix[13],matrix[14]=t
+              return matrix
           world={}
           def wm(i):
               if i in world:return world[i]
