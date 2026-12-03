@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { gameAsset } from "@/game/assets";
 import {
   buildShift,
   clockLabel,
@@ -443,6 +444,11 @@ export class NightEngine {
     camp: [],
   };
   private snowSheet: THREE.Mesh | null = null;
+  private snowParticleTexture: THREE.Texture | null = null;
+  private groundFlakeTexture: THREE.Texture | null = null;
+  private groundFlakeGeometry: THREE.BufferGeometry | null = null;
+  private groundFlakes: { mesh: THREE.Mesh; life: number; duration: number }[] = [];
+  private groundFlakeSpawnAcc = 0;
   private prints: { mesh: THREE.Mesh; life: number }[] = [];
   private stepAcc = 0;
   private stepSide = false;
@@ -705,28 +711,26 @@ export class NightEngine {
       this.rainPos[i * 3 + 1] = 2 + Math.random() * 12;
       this.rainPos[i * 3 + 2] = (Math.random() - 0.5) * 18;
     }
-    const flake = document.createElement("canvas");
-    flake.width = 4;
-    flake.height = 4;
-    const paint = flake.getContext("2d");
-    if (paint) {
-      // Tiny cross-shaped pixel flake instead of a solid 2x2 square block.
-      paint.fillStyle = "#ffffff";
-      paint.fillRect(1, 0, 2, 4);
-      paint.fillRect(0, 1, 4, 2);
-    }
-    const flakeMap = new THREE.CanvasTexture(flake);
-    flakeMap.magFilter = THREE.NearestFilter;
-    flakeMap.minFilter = THREE.NearestFilter;
-    flakeMap.generateMipmaps = false;
+    // Use the two authored transparent WebP snowflakes: 10x10 for falling
+    // particles and 64x64 for detailed flakes that briefly settle on surfaces.
+    this.snowParticleTexture = new THREE.TextureLoader().load(gameAsset("/images/snowflake-10x10.webp"));
+    this.snowParticleTexture.colorSpace = THREE.SRGBColorSpace;
+    this.snowParticleTexture.magFilter = THREE.NearestFilter;
+    this.snowParticleTexture.minFilter = THREE.NearestFilter;
+    this.snowParticleTexture.generateMipmaps = false;
+    this.groundFlakeTexture = new THREE.TextureLoader().load(gameAsset("/images/snowflake-64x64.webp"));
+    this.groundFlakeTexture.colorSpace = THREE.SRGBColorSpace;
+    this.groundFlakeTexture.magFilter = THREE.NearestFilter;
+    this.groundFlakeTexture.minFilter = THREE.NearestFilter;
+    this.groundFlakeTexture.generateMipmaps = false;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
     this.rain = new THREE.Points(
       geo,
       new THREE.PointsMaterial({
-        map: flakeMap,
+        map: this.snowParticleTexture,
         color: 0xffffff,
-        size: 0.11,
+        size: 0.16,
         sizeAttenuation: true,
         transparent: true,
         opacity: 0.72,
@@ -2344,6 +2348,14 @@ export class NightEngine {
     (this.rain.material as THREE.Material).dispose();
     this.snowSheet?.geometry.dispose();
     (this.snowSheet?.material as THREE.Material | undefined)?.dispose();
+    for (const flake of this.groundFlakes) {
+      this.scene.remove(flake.mesh);
+      (flake.mesh.material as THREE.Material).dispose();
+    }
+    this.groundFlakeGeometry?.dispose();
+    this.groundFlakeTexture?.dispose();
+    this.snowParticleTexture?.dispose();
+    this.groundFlakes.length = 0;
     for (const print of this.prints) {
       print.mesh.geometry.dispose();
       (print.mesh.material as THREE.Material).dispose();
@@ -3351,6 +3363,33 @@ export class NightEngine {
     snow.renderOrder = 1;
     this.scene.add(snow);
     this.snowSheet = snow;
+
+    // A small rolling pool of ground flakes is scattered around the player.
+    // Each flake gets an independent lifetime and fades only as it disappears.
+    this.groundFlakeGeometry = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 32; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        map: this.groundFlakeTexture,
+        color: 0xe7edf5,
+        transparent: true,
+        opacity: 0,
+        alphaTest: 0.025,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+        fog: false,
+      });
+      const flake = new THREE.Mesh(this.groundFlakeGeometry, material);
+      flake.rotation.x = -Math.PI / 2;
+      flake.visible = false;
+      flake.frustumCulled = false;
+      flake.renderOrder = 4;
+      this.scene.add(flake);
+      this.groundFlakes.push({ mesh: flake, life: 0, duration: 1.5 });
+    }
+
     for (let i = 0; i < 4; i++) {
       const mark = new THREE.Mesh(
         new THREE.PlaneGeometry(0.22, 0.48),
@@ -3370,6 +3409,69 @@ export class NightEngine {
       mark.renderOrder = 2;
       this.scene.add(mark);
       this.prints.push({ mesh: mark, life: 0 });
+    }
+  }
+
+  private snowGroundHeightAt(x: number, z: number): number | null {
+    if (!this.walkables.length) return null;
+    this.groundRaycaster.near = 0;
+    this.groundRaycaster.far = 38;
+    this.groundRaycaster.set(this.groundOrigin.set(x, this.player.y + 16, z), this.groundDown);
+    const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
+    for (const hit of hits) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal
+        .clone()
+        .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+        .normalize();
+      if (Math.abs(normal.y) < 0.58) continue;
+      if (hit.point.y > this.player.y + 7 || hit.point.y < this.player.y - 20) continue;
+      return hit.point.y;
+    }
+    return null;
+  }
+
+  private spawnGroundFlake() {
+    if (!this.groundFlakeTexture || !this.groundFlakes.length || !this.walkables.length) return;
+    const slot = this.groundFlakes.find((flake) => flake.life <= 0);
+    if (!slot) return;
+
+    // Sample all around Kiko, not only along his footprints. This also lays
+    // flakes over sidewalks, roads, plazas and other registered walkable mesh.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 3 + Math.random() * 14;
+      const x = this.player.x + Math.cos(angle) * distance;
+      const z = this.player.z + Math.sin(angle) * distance;
+      const y = this.snowGroundHeightAt(x, z);
+      if (y === null) continue;
+
+      slot.duration = 1 + Math.random();
+      slot.life = slot.duration;
+      slot.mesh.position.set(x, y + 0.035, z);
+      slot.mesh.rotation.set(-Math.PI / 2, Math.random() * Math.PI * 2, 0);
+      const size = 0.18 + Math.random() * 0.28;
+      slot.mesh.scale.set(size, size, 1);
+      (slot.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82;
+      slot.mesh.visible = true;
+      return;
+    }
+  }
+
+  private updateGroundFlakes(dt: number) {
+    this.groundFlakeSpawnAcc += dt;
+    while (this.groundFlakeSpawnAcc >= 0.085) {
+      this.groundFlakeSpawnAcc -= 0.085;
+      this.spawnGroundFlake();
+    }
+
+    for (const flake of this.groundFlakes) {
+      if (flake.life <= 0) continue;
+      flake.life = Math.max(0, flake.life - dt);
+      const fadeTime = 0.24;
+      const fade = flake.life < fadeTime ? flake.life / fadeTime : 1;
+      (flake.mesh.material as THREE.MeshBasicMaterial).opacity = fade * 0.82;
+      if (flake.life <= 0) flake.mesh.visible = false;
     }
   }
 
@@ -3435,6 +3537,7 @@ export class NightEngine {
     }
     this.fadeAreaProps(dt);
     this.fadePrints(dt);
+    this.updateGroundFlakes(dt);
     stepFeet(this.gait, dt);
     this.moveCustomer(dt);
     this.stepReaper(dt);
