@@ -57,6 +57,9 @@ def main() -> None:
             if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
                 print(f"SKIP unsafe path: {info.filename}")
                 continue
+            # Ignore macOS resource-fork entries; they are not playable MP3 files.
+            if any(part.lower() == "__macosx" for part in relative.parts) or relative.name.startswith("._"):
+                continue
             if Path(relative.name).suffix.lower() not in AUDIO_EXTENSIONS:
                 continue
             if info.file_size < 1 or info.file_size > MAX_FILE_BYTES:
