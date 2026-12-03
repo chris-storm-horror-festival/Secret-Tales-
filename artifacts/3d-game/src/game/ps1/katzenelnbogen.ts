@@ -157,7 +157,13 @@ function stabilizeSurfaceMaterial(mesh: THREE.Mesh, priority: "road" | "ground",
   mesh.material = Array.isArray(mesh.material) ? biased : biased[0];
 }
 
-export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
+export type MapPreparationOptions = {
+  spawn?: { x: number; y?: number; z: number; yaw: number };
+  characterHeight?: number;
+  includeWalkableBounds?: boolean;
+};
+
+export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparationOptions = {}): MapPack {
   // Preserve the GLB's authored world transforms exactly. Only material and collision setup follows. 
   root.updateWorldMatrix(true, true);
 
@@ -372,6 +378,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     if (isWalkableCandidate) registerWalkable(mesh);
     if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
       registerWalkable(mesh);
+      // The Epilog's giant authored base plane defines the true playable bounds.
+      if (options.includeWalkableBounds) mapBounds.union(box);
       areas.tank.push(mesh);
       return;
     }
@@ -464,6 +472,15 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     throw new Error("Die Katzenelnbogen-Karte enthält keine begehbare Welt.");
   }
 
+  if (options.spawn) {
+    spawn.set(options.spawn.x, options.spawn.y ?? 0, options.spawn.z);
+    spawnRotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), options.spawn.yaw);
+    foundSpawn = true;
+  }
+  if (Number.isFinite(options.characterHeight) && options.characterHeight! >= 1.8 && options.characterHeight! <= 3.0) {
+    characterHeight = options.characterHeight!;
+  }
+
   const spawnDirection = new THREE.Vector3(0, 0, 1).applyQuaternion(spawnRotation);
   const yaw = foundSpawn ? Math.atan2(spawnDirection.x, spawnDirection.z) : 0;
   const size = mapBounds.getSize(new THREE.Vector3());
@@ -502,4 +519,35 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     },
     roof: null,
   };
+}
+
+/** Prepare the uploaded Epilog test map with Kiko placed beside its authored car. */
+export function prepareEpilog(root: THREE.Group): MapPack {
+  root.updateWorldMatrix(true, true);
+  const car = root.getObjectByName("Auto (Test Kollision)") ??
+    root.getObjectByName("Auto") ??
+    root.getObjectByName("Car");
+  if (!car) throw new Error("Die Epilog-Karte enthält das Testauto nicht.");
+
+  car.updateWorldMatrix(true, true);
+  const carBounds = new THREE.Box3().setFromObject(car);
+  if (carBounds.isEmpty()) throw new Error("Das Testauto in der Epilog-Karte hat keine gültige Geometrie.");
+  const center = carBounds.getCenter(new THREE.Vector3());
+
+  // The car is about 6.3 units long and 2.7 units high. Put Kiko just outside
+  // its passenger-side footprint, on the authored gravel parking surface.
+  const spawn = {
+    x: carBounds.max.x + 3.2,
+    y: Math.max(0.08, carBounds.min.y),
+    z: center.z,
+    yaw: -Math.PI / 2,
+  };
+
+  const pack = prepareKatzenelnbogen(root, {
+    spawn,
+    characterHeight: 1.95,
+    includeWalkableBounds: true,
+  });
+  pack.anchors.car.copy(center);
+  return pack;
 }
