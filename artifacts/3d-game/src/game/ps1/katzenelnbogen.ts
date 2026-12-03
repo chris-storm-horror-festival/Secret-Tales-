@@ -34,6 +34,39 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
  * The rendered mesh stays in the scene; these cells only describe where its
  * visible lower wall geometry physically blocks the player.
  */
+function hasWalkableTop(mesh: THREE.Mesh): boolean {
+  const geometry = mesh.geometry;
+  const position = geometry.getAttribute("position");
+  if (!position || position.count < 3) return false;
+  mesh.updateWorldMatrix(true, false);
+  const bounds = new THREE.Box3().setFromObject(mesh);
+  const size = bounds.getSize(new THREE.Vector3());
+  if (bounds.isEmpty() || size.y > 3.5 || size.x < 1.1 || size.z < 1.1) return false;
+  const index = geometry.getIndex();
+  const triangleCount = index ? Math.floor(index.count / 3) : Math.floor(position.count / 3);
+  const stride = Math.max(1, Math.ceil(triangleCount / 6000));
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let triangle = 0; triangle < triangleCount; triangle += stride) {
+    const ia = index ? index.getX(triangle * 3) : triangle * 3;
+    const ib = index ? index.getX(triangle * 3 + 1) : triangle * 3 + 1;
+    const ic = index ? index.getX(triangle * 3 + 2) : triangle * 3 + 2;
+    a.set(position.getX(ia), position.getY(ia), position.getZ(ia)).applyMatrix4(mesh.matrixWorld);
+    b.set(position.getX(ib), position.getY(ib), position.getZ(ib)).applyMatrix4(mesh.matrixWorld);
+    c.set(position.getX(ic), position.getY(ic), position.getZ(ic)).applyMatrix4(mesh.matrixWorld);
+    const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    const centerY = (a.y + b.y + c.y) / 3;
+    // Floors, paved areas and ramps are generally near the bottom of their
+    // mesh bounds. Ignore roofs and elevated decorative ledges.
+    if (normal.dot(up) >= 0.48 && centerY <= bounds.min.y + Math.min(1.8, size.y * 0.55 + 0.12)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function wallCollision(mesh: THREE.Mesh): Block[] {
   const geometry = mesh.geometry;
   const position = geometry.getAttribute("position");
@@ -310,8 +343,17 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       size.x <= 40 &&
       size.z <= 40 &&
       Math.max(size.x, size.z) >= size.y * 2;
+    // In addition to explicitly named roads, register real upward-facing
+    // floor/paving/ramp geometry even when the Blender object has a generic name.
+    // This prevents Kiko from falling through patios, courtyards and building floors.
+    const isGeometricFloor =
+      !WATER_SURFACE.test(objectLabel) &&
+      !DECOR.test(objectLabel) &&
+      !BUILDINGS.test(objectLabel) &&
+      !HARD_PROP.test(objectLabel) &&
+      hasWalkableTop(mesh);
     const isWalkableCandidate =
-      isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate;
+      isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate || isGeometricFloor;
     if (isWalkableCandidate && !walkables.includes(mesh)) walkables.push(mesh);
     if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
       if (!walkables.includes(mesh)) walkables.push(mesh);
