@@ -58,9 +58,12 @@ function hasWalkableTop(mesh: THREE.Mesh): boolean {
     c.set(position.getX(ic), position.getY(ic), position.getZ(ic)).applyMatrix4(mesh.matrixWorld);
     const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
     const centerY = (a.y + b.y + c.y) / 3;
+    // Some Blender/GLB exports contain reversed winding on otherwise valid
+    // floor and road faces. Their visual surface is still walkable, so test
+    // the absolute vertical component instead of requiring an upward normal.
     // Floors, paved areas and ramps are generally near the bottom of their
     // mesh bounds. Ignore roofs and elevated decorative ledges.
-    if (normal.dot(up) >= 0.48 && centerY <= bounds.min.y + Math.min(1.8, size.y * 0.55 + 0.12)) {
+    if (Math.abs(normal.dot(up)) >= 0.48 && centerY <= bounds.min.y + Math.min(1.8, size.y * 0.55 + 0.12)) {
       return true;
     }
   }
@@ -212,6 +215,18 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
 
   const walkables: THREE.Object3D[] = [];
   const roadSurfaces: THREE.Object3D[] = [];
+  const registerWalkable = (mesh: THREE.Mesh) => {
+    if (walkables.includes(mesh)) return;
+    // Three.js raycasts only hit front faces by default. Imported road/floor
+    // meshes may have reversed triangle winding, so collision queries must
+    // see both sides even when the visible material is otherwise one-sided.
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      material.side = THREE.DoubleSide;
+      material.needsUpdate = true;
+    }
+    walkables.push(mesh);
+  };
   let roadSurfaceOrder = 0;
   let groundSurfaceOrder = 0;
   const occluders: THREE.Object3D[] = [];
@@ -315,7 +330,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       if (!roadSurfaces.includes(mesh)) roadSurfaces.push(mesh);
       // Road meshes are always valid ground, even when their Blender object
       // name does not match the broader walkable-surface classifier.
-      if (!walkables.includes(mesh)) walkables.push(mesh);
+      registerWalkable(mesh);
     }
     const isNamedStair =
       /stair|step|treppe|stufe|ramp|anhöhe|anhohe|podest/i.test(objectLabel);
@@ -354,16 +369,16 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       hasWalkableTop(mesh);
     const isWalkableCandidate =
       isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate || isGeometricFloor;
-    if (isWalkableCandidate && !walkables.includes(mesh)) walkables.push(mesh);
+    if (isWalkableCandidate) registerWalkable(mesh);
     if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
-      if (!walkables.includes(mesh)) walkables.push(mesh);
+      registerWalkable(mesh);
       areas.tank.push(mesh);
       return;
     }
 
     mapBounds.union(box);
     if (GROUND.test(objectLabel)) {
-      if (WALKABLE_SURFACE.test(objectLabel) && !walkables.includes(mesh)) walkables.push(mesh);
+      if (WALKABLE_SURFACE.test(objectLabel)) registerWalkable(mesh);
       if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel) && size.x < 700 && size.z < 700) {
         const road = footprint(box, 0);
         if (road) streets.push(road);
