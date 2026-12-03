@@ -607,15 +607,15 @@ export function prepareEpilog(root: THREE.Group): MapPack {
   // unnamed or renamed by a GLB exporter. Kiko starts on the parking surface,
   // so loading never depends on finding the test car.
   const parkingFallback = new THREE.Vector3(174.6, 0.12, 156.98);
-  let parking: THREE.Object3D | null = null;
+  const parkingCandidates: THREE.Object3D[] = [];
   root.traverse((object) => {
-    if (parking) return;
     const mesh = object as THREE.Mesh;
     const label = `${object.name} ${mesh.geometry?.name ?? ""}`.toLowerCase();
     if (/parkplatz|park.?platz|parklatz|schotter.*park|park.*schotter/i.test(label)) {
-      parking = object;
+      parkingCandidates.push(object);
     }
   });
+  const parking = parkingCandidates[0] ?? null;
 
   const spawnPosition = parkingFallback.clone();
   if (parking) {
