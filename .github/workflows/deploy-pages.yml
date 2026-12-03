@@ -38,7 +38,7 @@ jobs:
       - name: Extract and optimize Secret Tales artwork
         working-directory: artifacts/3d-game
         run: |
-          python3 -m pip install --quiet Pillow
+          python3 -m pip install --quiet Pillow mutagen
           ASSET_DIR="$(mktemp -d)"
           unzip -o ../../secret_tales_all_web_assets_and_intro.zip -d "$ASSET_DIR"
           mkdir -p public/images
@@ -121,6 +121,10 @@ jobs:
           PY
           echo "Optimized WebP artwork and authored snowflake textures:"
           file public/images/intro-loadscreen.webp public/images/title-menu.webp public/images/health-bar.webp public/images/inventory-panel.webp public/images/snowflake-10x10.webp public/images/snowflake-64x64.webp
+
+      - name: Import and inventory SH-Sound audio pack
+        run: python3 scripts/import-soundpack.py
+
       - name: Split Katzenelnbogen V5 for reliable browser delivery
         working-directory: artifacts/3d-game
         run: |
