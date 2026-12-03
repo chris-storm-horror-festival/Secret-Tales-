@@ -4,10 +4,11 @@ import { euro } from "@/game/data";
 import { MENU_POSTER } from "@/game/menuPoster";
 import { gameAsset } from "@/game/assets";
 import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
-import type { NightEngine, Snapshot } from "@/game/ps1/engine";
+import type { NightEngine, Snapshot, Difficulty } from "@/game/ps1/engine";
 import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel } from "@/game/ps1/engine";
 import { Shelf } from "@/game/Shelf";
-import MapSelection, { type MapId } from "@/components/MapSelection";
+import DifficultySelection from "@/components/MapSelection";
+import type { MapId } from "@/components/MapSelection";
 
 const EMPTY: Snapshot = {
   phase: "title",
@@ -612,14 +613,16 @@ export function LastStop() {
   const engineRef = useRef<NightEngine | null>(null);
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [ready, setReady] = useState(false);
-  const [selectedMap, setSelectedMap] = useState<MapId>("bergheim");
+  // Chapter 1 (Bergheim) is intentionally hidden, not deleted. Re-enable by changing this default.
+  const selectedMap: MapId = "katzenelnbogen";
+  const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>("normal");
   const [loadedMap, setLoadedMap] = useState<MapId | null>(null);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
   const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("intro");
   const [progress, setProgress] = useState(0);
-  const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId } | null>(null);
+  const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
   const wantsStart = useRef<boolean | null>(null);
   const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "menu" : current)), []);
@@ -992,7 +995,7 @@ export function LastStop() {
         if (wantsStart.current !== null) {
           const keep = wantsStart.current;
           wantsStart.current = null;
-          engine.begin(keep);
+          engine.begin(keep, request.difficulty);
         }
         setBoot("Start");
       } catch (error) {
@@ -1023,7 +1026,10 @@ export function LastStop() {
 
   const eng = engineRef.current;
   const playing = snap.phase === "intro" || snap.phase === "play" || snap.phase === "beat";
-  const spoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "MARIUS", text: snap.aside } : null);
+  const rawSpoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "KIKO", text: snap.aside } : null);
+  const spoken = rawSpoken && loadedMap === "katzenelnbogen" && rawSpoken.speaker === "MARIUS"
+    ? { ...rawSpoken, speaker: "KIKO" }
+    : rawSpoken;
 
   function startSelectedMap() {
     // Unlock browser audio from the user's Start click before map loading begins.
@@ -1032,7 +1038,7 @@ export function LastStop() {
     const engine = engineRef.current;
     if (engine && loadedMap === selectedMap) {
       setBootError(null);
-      engine.begin(false);
+      engine.begin(false, selectedDifficulty);
       return;
     }
     engine?.dispose();
@@ -1043,7 +1049,7 @@ export function LastStop() {
     setBootError(null);
     setProgress(2);
     setGate("load");
-    setLoadRequest({ id: ++loadSequence.current, map: selectedMap });
+    setLoadRequest({ id: ++loadSequence.current, map: selectedMap, difficulty: selectedDifficulty });
   }
 
   function backFromMapPicker() {
@@ -1073,9 +1079,9 @@ export function LastStop() {
       />
       {gate === "shelf" ? <Shelf onPlay={() => setGate("select")} /> : null}
       {gate === "select" || mapPickerOpen ? (
-        <MapSelection
-          selectedMap={selectedMap}
-          onSelect={setSelectedMap}
+        <DifficultySelection
+          selectedDifficulty={selectedDifficulty}
+          onSelect={setSelectedDifficulty}
           onStart={startSelectedMap}
           onBack={backFromMapPicker}
           error={bootError}
