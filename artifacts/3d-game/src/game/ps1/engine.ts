@@ -374,6 +374,19 @@ export class NightEngine {
   private torch: THREE.SpotLight;
   private fog: THREE.Fog;
   private environment!: EnvironmentController;
+  private ambientMist: {
+    sprite: THREE.Sprite;
+    offsetX: number;
+    offsetZ: number;
+    height: number;
+    phase: number;
+    speed: number;
+    drift: number;
+    width: number;
+    depth: number;
+    opacity: number;
+  }[] = [];
+  private ambientMistTexture: THREE.CanvasTexture | null = null;
   private ambientLight!: THREE.AmbientLight;
   private worldLight!: THREE.DirectionalLight;
   private enemyPerception = new EnemyPerception();
@@ -691,6 +704,7 @@ export class NightEngine {
     this.rain.renderOrder = 3;
     this.scene.add(this.rain);
     this.bootSnow();
+    if (this.testMode) this.buildAmbientMist();
 
     this.best = readBest();
     this.muted = isMuted();
@@ -2275,6 +2289,13 @@ export class NightEngine {
       print.mesh.geometry.dispose();
       (print.mesh.material as THREE.Material).dispose();
     }
+    for (const mist of this.ambientMist) {
+      this.scene.remove(mist.sprite);
+      mist.sprite.material.dispose();
+    }
+    this.ambientMist.length = 0;
+    this.ambientMistTexture?.dispose();
+    this.ambientMistTexture = null;
   }
 
   private encounter() {
@@ -3141,6 +3162,105 @@ export class NightEngine {
     }
   }
 
+  /**
+   * Soft moving street mist for the Katzenelnbogen chapter.
+   * Sprite count is deliberately small and each sprite uses one shared
+   * procedural texture to keep the effect inexpensive on mobile GPUs.
+   */
+  private buildAmbientMist() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+
+    context.clearRect(0, 0, 128, 128);
+    context.globalCompositeOperation = "lighter";
+    context.filter = "blur(9px)";
+    const clouds = [
+      [34, 46, 31, 18, 0.56],
+      [68, 34, 34, 20, 0.44],
+      [91, 67, 25, 22, 0.42],
+      [57, 82, 39, 19, 0.38],
+      [23, 91, 24, 17, 0.34],
+      [75, 105, 25, 13, 0.28],
+    ] as const;
+    for (const [x, y, rx, ry, alpha] of clouds) {
+      const gradient = context.createRadialGradient(x, y, 2, x, y, Math.max(rx, ry));
+      gradient.addColorStop(0, `rgba(255,255,255,${alpha})`);
+      gradient.addColorStop(0.48, `rgba(255,255,255,${alpha * 0.52})`);
+      gradient.addColorStop(1, "rgba(255,255,255,0)");
+      context.fillStyle = gradient;
+      context.beginPath();
+      context.ellipse(x, y, rx, ry, (x + y) * 0.013, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.filter = "none";
+    context.globalCompositeOperation = "source-over";
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = true;
+    this.ambientMistTexture = texture;
+
+    const count = this.performanceLocked ? 12 : this.gfx === "high" ? 28 : this.gfx === "low" ? 14 : 20;
+    for (let i = 0; i < count; i++) {
+      const width = 4.2 + Math.random() * 4.8;
+      const depth = 1.35 + Math.random() * 1.7;
+      const opacity = 0.12 + Math.random() * 0.075;
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        color: 0xbfc8d2,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest: true,
+        fog: true,
+        blending: THREE.NormalBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.scale.set(width, depth, 1);
+      sprite.frustumCulled = false;
+      sprite.renderOrder = 0;
+      this.scene.add(sprite);
+
+      this.ambientMist.push({
+        sprite,
+        offsetX: (Math.random() - 0.5) * 21,
+        offsetZ: (Math.random() - 0.5) * 18,
+        height: 0.16 + Math.random() * 1.15,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.13 + Math.random() * 0.16,
+        drift: 0.55 + Math.random() * 1.25,
+        width,
+        depth,
+        opacity,
+      });
+    }
+    this.updateAmbientMist(0);
+  }
+
+  private updateAmbientMist(dt: number) {
+    if (!this.ambientMist.length) return;
+    const px = this.player.x;
+    const py = this.player.y;
+    const pz = this.player.z;
+    for (const mist of this.ambientMist) {
+      const t = this.now * mist.speed + mist.phase;
+      const slowWave = Math.sin(t * 0.62);
+      mist.sprite.position.set(
+        px + mist.offsetX + Math.sin(t) * mist.drift + Math.sin(t * 0.43) * 0.34,
+        py + mist.height + slowWave * 0.12,
+        pz + mist.offsetZ + Math.cos(t * 0.78) * mist.drift * 0.72,
+      );
+      const swell = 1 + Math.sin(t * 0.54 + mist.phase) * 0.045;
+      mist.sprite.scale.set(mist.width * swell, mist.depth * (1 + slowWave * 0.04), 1);
+      (mist.sprite.material as THREE.SpriteMaterial).opacity = mist.opacity * (0.88 + (slowWave + 1) * 0.06);
+    }
+  }
+
   private bootSnow() {
     const sheet = new THREE.MeshBasicMaterial({
       color: 0xd5dbe3,
@@ -3304,6 +3424,7 @@ export class NightEngine {
       this.rain.geometry.setDrawRange(0, live);
       this.rain.geometry.attributes.position.needsUpdate = true;
     }
+    this.updateAmbientMist(dt);
     stepSmoke(dt, this.now);
     if (this.wayLight && !this.roadOpen) this.wayLight.intensity = 12 + Math.sin(this.now * 4) * 5;
     this.updateCamera(dt);
