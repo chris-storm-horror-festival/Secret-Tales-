@@ -4,7 +4,7 @@ import type { MapId } from "@/components/MapSelection";
 
 const choices: Array<{ id: MapId; title: string; subtitle: string }> = [
   { id: "epilog", title: "EPILOG", subtitle: "DIE NEUE TESTKARTE" },
-  { id: "bergheim", title: "KAPITEL 1", subtitle: "BERGHEIM" },
+  { id: "katzenelnbogen", title: "KAPITEL 1", subtitle: "KATZENELNBOGEN" },
 ];
 
 export default function ChapterSelection({
@@ -13,12 +13,14 @@ export default function ChapterSelection({
   onConfirm,
   onBack,
   padOn,
+  error,
 }: {
   selectedMap: MapId;
   onSelect: (map: MapId) => void;
   onConfirm: () => void;
   onBack: () => void;
   padOn: boolean;
+  error?: string | null;
 }) {
   const [gamepadDetected, setGamepadDetected] = useState(false);
   const detectedRef = useRef(false);
@@ -29,7 +31,7 @@ export default function ChapterSelection({
     let raf = 0;
     let alive = true;
     let previous = { up: false, down: false, left: false, right: false, a: false, b: false };
-    const order: MapId[] = ["epilog", "bergheim"];
+    const order: MapId[] = ["epilog", "katzenelnbogen"];
     const tick = () => {
       if (!alive) return;
       let pad: Gamepad | null = null;
@@ -128,6 +130,7 @@ export default function ChapterSelection({
           );
         })}
         <button type="button" onClick={onConfirm} className="ps1-menu-action mt-4 px-8 py-2 font-serif text-xs uppercase tracking-[0.18em]">KARTE LADEN</button>
+        {error ? <p className="max-w-[90vw] font-serif text-[11px] tracking-wide text-[#ff9b80]" role="alert">{error}</p> : null}
       </main>
       <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 px-3 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/70">
         {padOn || gamepadDetected ? "D-PAD / STICK WÄHLEN · A BESTÄTIGEN · B ZURÜCK" : "↑ / ↓ AUSWÄHLEN · ENTER BESTÄTIGEN · ESC ZURÜCK"}
