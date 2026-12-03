@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { gameAsset } from "@/game/assets";
+// Only these two maps are selectable/playable. Bergheim remains archived in legacy assets.
 export type MapId = "epilog" | "katzenelnbogen";
 type Difficulty = "easy" | "normal" | "hard";
 
