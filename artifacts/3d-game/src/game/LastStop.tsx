@@ -306,7 +306,7 @@ function TitleMenu({
   return (
     <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]">
       <img
-        src={gameAsset("/images/background-secret-tales.webp?v=2")}
+        src={gameAsset("/images/title-menu.webp?v=3")}
         alt=""
         aria-hidden="true"
         className="ps1-menu-background"
@@ -502,7 +502,7 @@ function BootScreen({
   onIntroEnd: () => void;
   onPress: () => void;
 }) {
-  const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
+  const [frame, setFrame] = useState<"white" | "loading" | "title">("white");
   const loadingQuotes = [
     {
       text: "„Ziehet an die ganze Waffenrüstung Gottes, damit ihr zu bestehen vermöget wider die Listen des Teufels. Denn unser Kampf ist nicht wider Fleisch und Blut, sondern wider die Fürstentümer, wider die Gewalten, wider die Weltbeherrscher dieser Finsternis, wider die geistlichen Mächte der Bosheit in den himmlischen Örtern. Deshalb nehmet die ganze Waffenrüstung Gottes, auf daß ihr an dem bösen Tage zu widerstehen und, nachdem ihr alles ausgerichtet habt, zu stehen vermöget.“",
@@ -525,17 +525,11 @@ function BootScreen({
 
   useEffect(() => {
     if (gate !== "intro") return;
+    setFrame("white");
     const timers = [
-      window.setTimeout(() => {
-        setFrame("mark");
-        playBootTone("mark");
-      }, 1100),
-      window.setTimeout(() => setFrame("gap"), 6400),
-      window.setTimeout(() => {
-        setFrame("title");
-        playBootTone("title");
-      }, 7200),
-      window.setTimeout(onIntroEnd, 11800),
+      window.setTimeout(() => setFrame("loading"), 2500),
+      window.setTimeout(() => setFrame("title"), 6000),
+      window.setTimeout(onIntroEnd, 7200),
     ];
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [gate, onIntroEnd]);
@@ -578,30 +572,21 @@ function BootScreen({
   if (gate === "menu" || gate === "shelf" || gate === "select") return null;
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black text-[#efe6d6]">
-      {gate === "intro" && frame === "mark" ? (
-        <div className="grid h-full place-items-center bg-[#cfcfcf] text-[#171717]">
-          <div className="flex flex-col items-center">
-            <p className="font-display text-4xl font-black tracking-[0.28em] sm:text-6xl">BERGFILM</p>
-            <div className="relative my-6 size-36 rotate-45 bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000] shadow-[8px_8px_0_#2b2b2b]">
-              <div className="absolute inset-[18%] bg-[#cfcfcf]" />
-              <div className="absolute inset-[34%] bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000]" />
-            </div>
-            <p className="font-display text-xs tracking-[0.46em]">UNTERHALTUNG</p>
-          </div>
-        </div>
-      ) : null}
-      {gate === "intro" && frame === "title" ? (
-        <div className="grid h-full place-items-center">
-          <div className="text-center">
-            <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
-            <p className="mt-3 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-6xl">
-              TALES
-            </p>
-            <p className="mt-8 font-display text-[11px] font-bold tracking-[0.28em] text-[#b7aa96] sm:text-xs">
-              (MIT GAMEPAD EMPFOHLEN)
-            </p>
-          </div>
+    <div className={`fixed inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
+      {gate === "intro" ? (
+        <div className="absolute inset-0 overflow-hidden bg-white">
+          <img
+            src={gameAsset("/images/intro-loadscreen.webp?v=3")}
+            alt=""
+            aria-hidden="true"
+            className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-[1200ms] ease-in-out ${frame === "loading" ? "opacity-100" : "opacity-0"}`}
+          />
+          <img
+            src={gameAsset("/images/title-menu.webp?v=3")}
+            alt=""
+            aria-hidden="true"
+            className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-[1200ms] ease-in-out ${frame === "title" ? "opacity-100" : "opacity-0"}`}
+          />
         </div>
       ) : null}
       {gate === "press" ? (
@@ -1158,22 +1143,22 @@ export function LastStop() {
 
       {snap.inv && snap.phase !== "title" ? (
         <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
-          <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.webp?v=2")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
-            <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
+          <div className="relative w-[min(96vw,1000px)] aspect-[16/9] max-h-[88svh]">
+            <img src={gameAsset("/images/inventory-panel.webp?v=3")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
+            <div className="absolute left-[17.5%] right-[9.5%] top-[29%] grid h-[43.5%] grid-cols-3 gap-[1.8%]">
               {snap.slots.map((item, index) => (
                 <button
                   key={index}
                   type="button"
                   aria-label={`Inventory slot ${index + 1}`}
                   onClick={() => eng?.pickSlot(index)}
-                  className={`flex min-w-0 items-end justify-center border-2 p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e6d3c2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "border-[#ff7b32] bg-orange-500/10 shadow-[inset_0_0_18px_rgba(255,89,28,.25),0_0_12px_rgba(255,89,28,.55)]" : "border-transparent bg-black/10"}`}
+                  className={`flex min-w-0 items-end justify-center rounded-sm p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e0e8f2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "outline outline-2 outline-offset-[-5px] outline-[#c9d6e8] bg-sky-100/5 shadow-[inset_0_0_18px_rgba(190,210,235,.16),0_0_12px_rgba(170,195,225,.35)]" : "bg-transparent"}`}
                 >
-                  {item === "med" ? <span className="mb-1 border border-[#d8c8b7] bg-[#1d3a28]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span> : <span className="mb-1 bg-black/70 px-2 py-1 text-[#a28d7c]">EMPTY</span>}
+                  {item === "med" ? <span className="mb-2 border border-[#aebed0]/70 bg-[#101a29]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span> : <span className="mb-2 bg-[#050914]/65 px-2 py-1 text-[#9baabd]">EMPTY</span>}
                 </button>
               ))}
             </div>
-            <div className="absolute left-[11%] right-[11%] top-[64%] flex h-[17%] items-center justify-center overflow-auto px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d8c6b5] [text-shadow:0_2px_4px_#000]">
+            <div className="absolute left-[13%] right-[11%] top-[77%] flex h-[15%] items-center justify-center overflow-auto px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d5dfec] [text-shadow:0_2px_4px_#000]">
               {snap.slots[snap.slot] === "med" ? (
                 <div>
                   <p className="font-bold tracking-widest text-[#ffb47d]">MEDIKIT</p>
@@ -1475,12 +1460,12 @@ function Life({ life }: { life: number }) {
   return (
     <div className="mt-1.5 w-40 max-w-[42vw]">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.webp?v=2")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
-        <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
-          <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
+        <img src={gameAsset("/images/health-bar.webp?v=3")} alt="Health" className="block h-auto w-full mix-blend-multiply [image-rendering:pixelated]" />
+        <div className="absolute left-[26%] right-[6.5%] top-[48%] h-[20%] overflow-hidden">
+          <div className="absolute inset-y-0 right-0 bg-[#05080d]/90" style={{ width: `${100 - shown}%` }} />
         </div>
       </div>
-      <span className="mt-[-2px] block text-right font-display text-[10px] font-bold tracking-widest text-[#f0c7a4] tabular-nums">{shown}%</span>
+      <span className="mt-[-2px] block text-right font-display text-[10px] font-bold tracking-widest text-[#cbd5e1] tabular-nums">{shown}%</span>
     </div>
   );
 }
