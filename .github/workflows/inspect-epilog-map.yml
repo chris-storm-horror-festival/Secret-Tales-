@@ -1,0 +1,97 @@
+name: Inspect Epilog GLB
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect GLB scene metadata and geometry
+        run: |
+          python3 - <<'PY'
+          import json, struct, math, re
+          from pathlib import Path
+          p = Path("Epilog Map (Demo).glb")
+          data = p.read_bytes()
+          magic, version, total = struct.unpack_from("<4sII", data, 0)
+          if magic != b"glTF" or version != 2 or total != len(data):
+              raise SystemExit("Invalid GLB header")
+          offset = 12
+          json_chunk = None
+          while offset < len(data):
+              length, kind = struct.unpack_from("<II", data, offset)
+              chunk = data[offset+8:offset+8+length]
+              if kind == 0x4E4F534A:
+                  json_chunk = json.loads(chunk.decode("utf-8").rstrip(" \\0"))
+                  break
+              offset += 8 + length
+          if not json_chunk: raise SystemExit("No GLB JSON chunk")
+          nodes = json_chunk.get("nodes", [])
+          meshes = json_chunk.get("meshes", [])
+          accessors = json_chunk.get("accessors", [])
+          parents = {}
+          for i,n in enumerate(nodes):
+              for child in n.get("children", []): parents[child] = i
+          def mul(a,b):
+              out=[0.0]*16
+              for col in range(4):
+                  for row in range(4):
+                      out[col*4+row]=sum(a[k*4+row]*b[col*4+k] for k in range(4))
+              return out
+          def local(n):
+              if "matrix" in n: return n["matrix"]
+              t=n.get("translation",[0,0,0]); q=n.get("rotation",[0,0,0,1]); s=n.get("scale",[1,1,1])
+              x,y,z,w=q
+              rot=[
+                1-2*y*y-2*z*z, 2*x*y+2*z*w, 2*x*z-2*y*w, 0,
+                2*x*y-2*z*w, 1-2*x*x-2*z*z, 2*y*z+2*x*w, 0,
+                2*x*z+2*y*w, 2*y*z-2*x*w, 1-2*x*x-2*y*y, 0,
+                0,0,0,1]
+              sm=[s[0],0,0,0,0,s[1],0,0,0,0,s[2],0,t[0],t[1],t[2],1]
+              return mul(rot,sm)
+          world={}
+          def wm(i):
+              if i in world:return world[i]
+              m=local(nodes[i])
+              if i in parents:m=mul(wm(parents[i]),m)
+              world[i]=m
+              return m
+          def point(m,p):
+              x,y,z=p
+              return (m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14])
+          def mesh_bounds(node):
+              mi=[float("inf")]*3; ma=[float("-inf")]*3
+              mesh=meshes[node["mesh"]]
+              for prim in mesh.get("primitives",[]):
+                  for accid in prim.get("attributes",{}).values():
+                      a=accessors[accid]
+                      if a.get("type")!="VEC3" or "min" not in a or "max" not in a: continue
+                      lo=a["min"]; hi=a["max"]
+                      for x in (lo[0],hi[0]):
+                        for y in (lo[1],hi[1]):
+                          for z in (lo[2],hi[2]):
+                            v=point(wm(node_index[node]),(x,y,z))
+                            for k in range(3): mi[k]=min(mi[k],v[k]); ma[k]=max(ma[k],v[k])
+              if not math.isfinite(mi[0]): return None
+              return {"min":[round(x,3) for x in mi],"max":[round(x,3) for x in ma],"size":[round(ma[k]-mi[k],3) for k in range(3)]}
+          node_index={id(n):i for i,n in enumerate(nodes)}
+          def path_name(i):
+              out=[nodes[i].get("name",f"node_{i}")]
+              while i in parents:
+                  i=parents[i]; out.append(nodes[i].get("name",f"node_{i}"))
+              return "/".join(reversed(out))
+          print("GLB",p.name,"bytes",len(data),"nodes",len(nodes),"meshes",len(meshes),"scenes",len(json_chunk.get("scenes",[])))
+          print("SCENES",json.dumps(json_chunk.get("scenes",[]),ensure_ascii=False)[:5000])
+          pat=re.compile(r"spawn|start|kiko|auto|car|fahrzeug|boden|ground|floor|road|strasse|straße|asphalt|gehweg|sidewalk|plane|treppe|stair|walk|camera|marker|scale",re.I)
+          for i,n in enumerate(nodes):
+              name=n.get("name","")
+              text=path_name(i)
+              if pat.search(text) or "extras" in n:
+                  info={"node":i,"path":text,"mesh":n.get("mesh"),"translation":n.get("translation"),"scale":n.get("scale"),"rotation":n.get("rotation"),"extras":n.get("extras")}
+                  if "mesh" in n: info["worldBounds"]=mesh_bounds(n)
+                  print(json.dumps(info,ensure_ascii=False))
+          print("BUFFER_VIEWS",len(json_chunk.get("bufferViews",[])),"ACCESSORS",len(accessors))
+          PY
