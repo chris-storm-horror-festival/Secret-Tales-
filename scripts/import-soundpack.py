@@ -90,7 +90,7 @@ def main() -> None:
         "total_audio_bytes": sum(item["bytes"] for item in entries),
         "files": entries,
     }
-    MANIFEST.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+    MANIFEST.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Imported {len(entries)} audio files ({manifest['total_audio_bytes']:,} bytes) to {DEST}")
     print("AUDIO INVENTORY:")
     for item in entries:
