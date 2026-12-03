@@ -117,14 +117,6 @@ function TitleMenu({
       return next;
     });
   };
-  const cycleMist = (dir: 1 | -1) => {
-    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
-    setMist((current) => {
-      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
-      storeMist(next);
-      return next;
-    });
-  };
   const closePanel = () => {
     playClip("menuClose", 0.5);
     setPanel("main");
