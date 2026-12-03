@@ -524,51 +524,65 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
 /** Prepare the uploaded Epilog test map with Kiko placed beside its authored car. */
 export function prepareEpilog(root: THREE.Group): MapPack {
   root.updateWorldMatrix(true, true);
-  const car = root.getObjectByName("Auto (Test Kollision)") ??
+  const car =
+    root.getObjectByName("Auto (Test Kollision)") ??
     root.getObjectByName("Auto") ??
-    root.getObjectByName("Car");
+    root.getObjectByName("Car") ??
+    root.getObjectByName("Fahrzeug");
   if (!car) throw new Error("Die Epilog-Karte enthält das Testauto nicht.");
 
   car.updateWorldMatrix(true, true);
   const carBounds = new THREE.Box3().setFromObject(car);
   if (carBounds.isEmpty()) throw new Error("Das Testauto in der Epilog-Karte hat keine gültige Geometrie.");
   const center = carBounds.getCenter(new THREE.Vector3());
-
-  // The car is about 6.3 units long and 2.7 units high. Put Kiko just outside
-  // its passenger-side footprint, on the authored gravel parking surface.
   const carSize = carBounds.getSize(new THREE.Vector3());
-  // Keep Kiko outside the vehicle footprint with a gap proportional to the
-  // authored car size, rather than relying on a fixed world-space offset.
-  const sideGap = Math.max(2.2, Math.min(3.8, carSize.x * 0.9));
 
-  // Prefer the Blender reference mannequin included in the Epilog map.
-  // Its world-space bounds are the authoritative character scale for this map.
-  const guideCandidates: THREE.Object3D[] = [];
-  root.traverse((object) => {
-    if (/kiko/i.test(object.name) && /löschen|hilfe|height|größe|reference|mannequin/i.test(object.name)) {
-      guideCandidates.push(object);
-    }
-  });
-  const guide = guideCandidates[0] ?? null;
-  let characterHeight = 2.2;
-  if (guide) {
-    guide.updateWorldMatrix(true, true);
-    const guideBounds = new THREE.Box3().setFromObject(guide);
-    const guideHeight = guideBounds.getSize(new THREE.Vector3()).y;
-    if (!guideBounds.isEmpty() && Number.isFinite(guideHeight) && guideHeight >= 1.5 && guideHeight <= 3.2) {
-      characterHeight = guideHeight;
-    }
-    // The mannequin is only a scale reference; never render it as a second Kiko.
-    guide.visible = false;
+  // The vehicle's local Y axis is its narrow side in the uploaded GLB.
+  // Use that transformed axis to put Kiko next to a door, not beyond the
+  // front or rear corner of the car.
+  const side = new THREE.Vector3().setFromMatrixColumn(car.matrixWorld, 1);
+  side.y = 0;
+  if (side.lengthSq() < 1e-5) side.set(1, 0, 0);
+  side.normalize();
+
+  // Face the parking area when choosing which side of the car to use.
+  const parking = root.getObjectByName("Schotter Parklatz (begebar)");
+  if (parking) {
+    parking.updateWorldMatrix(true, true);
+    const parkingCenter = new THREE.Box3().setFromObject(parking).getCenter(new THREE.Vector3());
+    const towardParking = parkingCenter.sub(center);
+    towardParking.y = 0;
+    if (towardParking.lengthSq() > 1e-5 && side.dot(towardParking) < 0) side.negate();
   }
 
+  let halfWidth = Math.min(carSize.x, carSize.z) * 0.5;
+  const carMesh = car as THREE.Mesh;
+  if (carMesh.isMesh && carMesh.geometry) {
+    if (!carMesh.geometry.boundingBox) carMesh.geometry.computeBoundingBox();
+    const localBounds = carMesh.geometry.boundingBox;
+    if (localBounds) {
+      const localWidth = localBounds.max.y - localBounds.min.y;
+      const worldYScale = new THREE.Vector3().setFromMatrixColumn(car.matrixWorld, 1).length();
+      if (Number.isFinite(localWidth * worldYScale) && localWidth > 0) {
+        halfWidth = (localWidth * worldYScale) * 0.5;
+      }
+    }
+  }
+
+  const gap = 1.25;
+  const spawnPosition = center.clone().addScaledVector(side, halfWidth + gap);
+  const facingCar = side.clone().negate();
   const spawn = {
-    x: carBounds.max.x + sideGap,
+    x: spawnPosition.x,
     y: Math.max(0.08, carBounds.min.y),
-    z: center.z,
-    yaw: -Math.PI / 2,
+    z: spawnPosition.z,
+    yaw: Math.atan2(facingCar.x, facingCar.z),
   };
 
+  // No Kiko guide mesh is present in this uploaded map. Derive a human-scale
+  // height from the measured vehicle height instead of applying an unrelated
+  // scale from another map.
+  const characterHeight = THREE.MathUtils.clamp(carSize.y * 0.66, 1.8, 2.2);
   const pack = prepareKatzenelnbogen(root, {
     spawn,
     characterHeight,
