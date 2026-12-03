@@ -503,6 +503,13 @@ function BootScreen({
   onPress: () => void;
 }) {
   const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
+  const loadingQuotes = [
+    { text: "„Widersteht dem Teufel“", ref: "Jakobus 4,7" },
+    { text: "„wie ein brüllender Löwe“", ref: "1. Petrus 5,8" },
+    { text: "„Vater der Lüge“", ref: "Johannes 8,44" },
+    { text: "„List des Teufels“", ref: "Epheser 6,11" },
+  ];
+  const quote = loadingQuotes[Math.min(loadingQuotes.length - 1, Math.floor(progress / 26))];
 
   useEffect(() => {
     if (gate !== "intro") return;
@@ -593,14 +600,14 @@ function BootScreen({
         </div>
       ) : null}
       {gate === "load" ? (
-        <div className="grid h-full place-items-center px-6">
-          <div className="w-full max-w-xs text-center">
-            <p className="font-display text-xs tracking-[0.4em]">WIRD GELADEN</p>
-            <div className="mt-4 h-3 border border-[#efe6d6]">
-              <div className="h-full bg-[#efe6d6]" style={{ width: `${Math.max(2, Math.min(100, progress))}%` }} />
-            </div>
-            <p className="mt-3 font-display text-xs tracking-[0.28em]">{Math.round(progress)}%</p>
-            <p className="mt-2 font-display text-[10px] tracking-[0.22em] text-[#b7aa96]">{error ?? label}</p>
+        <div className="relative h-full w-full">
+          <div className="absolute inset-x-5 bottom-[18%] text-center sm:bottom-[20%]">
+            <p className="font-display text-sm tracking-[0.08em] text-[#d8d1c8] sm:text-base">{quote.text}</p>
+            <p className="mt-3 font-display text-[10px] tracking-[0.22em] text-[#918a82]">({quote.ref} · ELBERFELDER)</p>
+            {error ? <p className="mt-4 font-display text-xs text-[#b7aa96]">{error}</p> : null}
+          </div>
+          <div className="absolute inset-x-0 bottom-0 h-[5px] bg-[#292725]">
+            <div className="h-full bg-[#d8d1c8] transition-[width] duration-300 ease-out" style={{ width: `${Math.max(2, Math.min(100, progress))}%` }} />
           </div>
         </div>
       ) : null}
