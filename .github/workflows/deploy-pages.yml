@@ -142,6 +142,9 @@ jobs:
           cp "../../Epilog Map (Demo).glb" public/models/epilog-map-demo.glb
           ls -lh public/models/epilog-map-demo.glb
 
+      - name: Type-check TypeScript workspace
+        run: pnpm run typecheck
+
       - name: Build game
         working-directory: artifacts/3d-game
         env:
