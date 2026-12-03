@@ -496,7 +496,7 @@ function BootScreen({
   onIntroEnd,
   onPress,
 }: {
-  gate: "shelf" | "select" | "intro" | "press" | "load" | "menu";
+  gate: "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
   progress: number;
   label: string;
   error: string | null;
@@ -570,7 +570,7 @@ function BootScreen({
     };
   }, [gate, onPress]);
 
-  if (gate === "menu" || gate === "shelf" || gate === "select") return null;
+  if (gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
 
   return (
     <div className={`absolute inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
