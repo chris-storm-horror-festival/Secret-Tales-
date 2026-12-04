@@ -552,6 +552,27 @@ const PACK_CLIPS: Partial<Record<ClipName, PackedAudioClip[]>> = {
     packClip("SH Used Key 02.mp3", 0.04, 0.66),
     packClip("SH Used Key 03.mp3", 0.30, 0.56),
   ],
+  wrong: [
+    { url: packAsset("SH Door Locked.mp3") },
+    { url: packAsset("SH Door Jammed.mp3") },
+  ],
+  solved: [
+    { url: packAsset("SH Door Unlock 02.mp3") },
+    { url: packAsset("SH Insert Medallion Into Clocktower.mp3") },
+  ],
+  impact: [
+    { url: packAsset("SH Harry Run Into Wall.mp3") },
+    { url: packAsset("SH Crash 01.mp3") },
+    { url: packAsset("SH Crash 02.mp3") },
+  ],
+  blood: [
+    { url: packAsset("SH Harry Grunt.mp3") },
+    { url: packAsset("SH Harry Fall Down.mp3") },
+  ],
+  blood2: [
+    { url: packAsset("SH Harry Grunt.mp3") },
+    { url: packAsset("SH Acid On the Hand.mp3") },
+  ],
 };
 
 const FOOTSTEP_SOUNDS: Record<FootstepSurface, { soft: PackedAudioClip; hard: PackedAudioClip }> = {
