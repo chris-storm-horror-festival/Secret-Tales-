@@ -129,7 +129,7 @@ function TitleMenu({
     playClip("menuClick", 0.55);
     setIndex(item);
     if (item === 0) {
-      playClip("menuOpen", 0.5);
+      playClip("startGame", 0.5);
       onNewGame();
     } else if (item === 1) setPanel("load");
     else if (item === 2) setPanel("credits");
