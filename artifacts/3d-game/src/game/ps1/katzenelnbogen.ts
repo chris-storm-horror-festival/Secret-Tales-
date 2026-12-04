@@ -518,7 +518,8 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
     root.getObjectByName("Auto (Kollision)") ??
     root.getObjectByName("Auto") ??
     root.getObjectByName("Car") ??
-    root.getObjectByName("Fahrzeug");
+    root.getObjectByName("Fahrzeug") ??
+    null;
   if (!carObject) {
     root.traverse((object) => {
       if (
