@@ -1890,7 +1890,7 @@ export class NightEngine {
     }
     if (brain.state === "hunt") {
       foe.mode = "hunt";
-    } else if (foe.mode !== "stun") {
+    } else {
       foe.mode = "stalk";
     }
     setBossMusic((playerLookingAtEnemy || perception.visible) && dist < 12);
