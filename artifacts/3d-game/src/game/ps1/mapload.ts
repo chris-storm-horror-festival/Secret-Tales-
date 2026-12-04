@@ -200,7 +200,7 @@ export function prepareMap(root: THREE.Object3D): MapPack {
       mat.aoMap = null;
       // These four Epilog materials use authored PNG/WebP cutouts. The source
       // GLB left them in OPAQUE mode, which renders transparent texels as grey.
-      if (/^Material\\.(?:003|004|007|008)$/.test(mat.name)) {
+      if (/^Material\.(?:003|004|007|008)$/.test(mat.name)) {
         mat.transparent = true;
         mat.alphaTest = 0.015;
         mat.depthWrite = false;
