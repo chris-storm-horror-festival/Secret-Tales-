@@ -4,7 +4,7 @@ import { euro } from "@/game/data";
 import { MENU_POSTER } from "@/game/menuPoster";
 import { gameAsset } from "@/game/assets";
 import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
-import { NightEngine as Engine, GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel, type Snapshot, type Difficulty } from "@/game/ps1/engine";
+import { NightEngine as Engine, GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel, type Snapshot, type Difficulty, type NightEngine } from "@/game/ps1/engine";
 import { prepareEpilog, prepareKatzenelnbogen } from "@/game/ps1/katzenelnbogen";
 import { prepareMap } from "@/game/ps1/mapload";
 import { installKikoCharacter } from "@/game/ps1/actors";
