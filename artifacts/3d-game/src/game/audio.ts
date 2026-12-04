@@ -228,8 +228,8 @@ export function stepFeet(
 
   const surface = typeof getSurface === "function" ? getSurface() : getSurface;
   const variant = gait === "run" ? "hard" : "soft";
-  const footstepUrl = FOOTSTEP_SOUNDS[surface]?.[variant] ?? FOOTSTEP_SOUNDS.default[variant];
-  const packedFootstep = clipCache.get(footstepUrl);
+  const footstepClip = FOOTSTEP_SOUNDS[surface]?.[variant] ?? FOOTSTEP_SOUNDS.default[variant];
+  const packedFootstep = clipCache.get(footstepClip.url);
   if (packedFootstep) {
     const src = audio.createBufferSource();
     const gain = audio.createGain();
@@ -238,7 +238,7 @@ export function stepFeet(
     gain.gain.value = gait === "sneak" ? 0.22 : gait === "run" ? 0.48 : 0.34;
     src.connect(gain);
     gain.connect(sfx);
-    src.start();
+    src.start(0, footstepClip.offset ?? 0, footstepClip.duration);
     src.onended = () => {
       src.disconnect();
       gain.disconnect();
@@ -503,49 +503,80 @@ export type ClipName = keyof typeof CLIPS;
 
 const packAsset = (name: string) => gameAsset(`/audio/soundpack/SH-Sound/${name}`);
 
-// The new pack provides five menu blips, several door/key variations and
-// phone pickup sounds. Other existing effects remain available as fallbacks.
-const PACK_CLIPS: Partial<Record<ClipName, string[]>> = {
-  menuClick: [
-    "SH Menu Blip 01.mp3",
-    "SH Menu Blip 02.mp3",
-    "SH Menu Blip 03.mp3",
-    "SH Menu Blip 04.mp3",
-    "SH Menu Blip 05.mp3",
-  ].map(packAsset),
-  menuOpen: [packAsset("SH Start Game.mp3")],
-  menuClose: [packAsset("SH Map Open Close.mp3"), packAsset("SH Menu Blip 04.mp3")],
-  pickup: ["SH Used Key 01.mp3", "SH Used Key 02.mp3", "SH Used Key 03.mp3"].map(packAsset),
-  phone: [packAsset("SH Phone Pick Up.mp3"), packAsset("SH Phone.mp3")],
-  door: ["SH Door Open 01.mp3", "SH Door Open 03.mp3", "SH Door Open Close 01.mp3"].map(packAsset),
-  slam: ["SH Door Close 01.mp3", "SH Door Close 03.mp3", "SH Door Close 05.mp3"].map(packAsset),
-  key: ["SH Door Unlock 01.mp3", "SH Door Unlock 02.mp3", "SH Used Key 03.mp3"].map(packAsset),
+type PackedAudioClip = {
+  url: string;
+  offset?: number;
+  duration?: number;
 };
 
-const FOOTSTEP_SOUNDS: Record<FootstepSurface, { soft: string; hard: string }> = {
+const packClip = (name: string, offset: number, duration: number): PackedAudioClip => ({
+  url: packAsset(name),
+  offset,
+  duration,
+});
+
+// Pack clips are trimmed to their audible part. Many source MP3s contain
+// several hundred milliseconds of leading/trailing silence.
+const PACK_CLIPS: Partial<Record<ClipName, PackedAudioClip[]>> = {
+  menuClick: [
+    packClip("SH Menu Blip 01.mp3", 0.22, 0.13),
+    packClip("SH Menu Blip 02.mp3", 0.29, 0.34),
+    packClip("SH Menu Blip 03.mp3", 0.27, 0.13),
+    packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
+    packClip("SH Menu Blip 05.mp3", 0.12, 0.14),
+  ],
+  menuOpen: [packClip("SH Start Game.mp3", 0.13, 2.7)],
+  menuClose: [
+    packClip("SH Map Open Close.mp3", 0.33, 0.56),
+    packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
+  ],
+  phone: [
+    packClip("SH Phone Pick Up.mp3", 0.07, 2.65),
+    packClip("SH Phone.mp3", 0.36, 2.67),
+  ],
+  door: [
+    packClip("SH Door Open 01.mp3", 0.12, 1.16),
+    packClip("SH Door Open 02.mp3", 0.08, 0.48),
+    packClip("SH Door Open 03.mp3", 0.30, 1.2),
+    packClip("SH Door Open 05.mp3", 0.18, 0.87),
+  ],
+  slam: [
+    packClip("SH Door Close 01.mp3", 0.10, 0.72),
+    packClip("SH Door Close 03.mp3", 0.05, 0.65),
+    packClip("SH Door Close 05.mp3", 0.05, 0.74),
+  ],
+  key: [
+    packClip("SH Door Unlock 01.mp3", 0.11, 0.37),
+    packClip("SH Used Key 01.mp3", 0.22, 0.38),
+    packClip("SH Used Key 02.mp3", 0.04, 0.66),
+    packClip("SH Used Key 03.mp3", 0.30, 0.56),
+  ],
+};
+
+const FOOTSTEP_SOUNDS: Record<FootstepSurface, { soft: PackedAudioClip; hard: PackedAudioClip }> = {
   default: {
-    soft: packAsset("SH Footstep Soft.mp3"),
-    hard: packAsset("SH Footstep Hard.mp3"),
+    soft: packClip("SH Footstep Soft.mp3", 0.10, 0.23),
+    hard: packClip("SH Footstep Hard.mp3", 0.09, 0.20),
   },
   grass: {
-    soft: packAsset("SH Footstep Grass Soft.mp3"),
-    hard: packAsset("SH Footstep Grass Hard.mp3"),
+    soft: packClip("SH Footstep Grass Soft.mp3", 0.20, 0.20),
+    hard: packClip("SH Footstep Grass Hard.mp3", 0.23, 0.31),
   },
   metal: {
-    soft: packAsset("SH Footstep Metal Soft.mp3"),
-    hard: packAsset("SH Footstep Metal Hard.mp3"),
+    soft: packClip("SH Footstep Metal Soft.mp3", 0.21, 0.34),
+    hard: packClip("SH Footstep Metal Hard.mp3", 0.17, 0.40),
   },
   wood: {
-    soft: packAsset("SH Footstep Wood Soft.mp3"),
-    hard: packAsset("SH Footstep Wood Hard.mp3"),
+    soft: packClip("SH Footstep Wood Soft.mp3", 0.13, 0.36),
+    hard: packClip("SH Footstep Wood Hard.mp3", 0.10, 0.42),
   },
   carpet: {
-    soft: packAsset("SH Footstep Carpet Soft.mp3"),
-    hard: packAsset("SH Footstep Carpet Hard.mp3"),
+    soft: packClip("SH Footstep Carpet Soft.mp3", 0.31, 0.21),
+    hard: packClip("SH Footstep Carpet Hard.mp3", 0.16, 0.30),
   },
   blood: {
-    soft: packAsset("SH Footstep Blood Soft.mp3"),
-    hard: packAsset("SH Footstep Blood Hard.mp3"),
+    soft: packClip("SH Footstep Blood Soft.mp3", 0.27, 0.25),
+    hard: packClip("SH Footstep Blood Hard.mp3", 0.11, 0.46),
   },
 };
 
@@ -627,7 +658,8 @@ export function playClip(name: ClipName, peak = 0.72) {
   if (!audio || !sfx || muted) return;
   if (audio.state === "suspended") void audio.resume().catch(() => {});
   const choices = PACK_CLIPS[name];
-  const url = choices?.[Math.floor(Math.random() * choices.length)] ?? CLIPS[name];
+  const packedChoice = choices?.[Math.floor(Math.random() * choices.length)];
+  const url = packedChoice?.url ?? CLIPS[name];
   const fallbackUrl = CLIPS[name];
   const now = audio.currentTime;
   const play = (buf: AudioBuffer) => {
@@ -635,7 +667,7 @@ export function playClip(name: ClipName, peak = 0.72) {
     const src = audio.createBufferSource();
     src.buffer = buf;
     const gain = audio.createGain();
-    const spec = url === fallbackUrl ? MENU[name] : undefined;
+    const spec = packedChoice ? undefined : MENU[name];
     const usable = Boolean(spec && buf.duration > spec.offset + 0.2);
     const loud = usable && spec ? spec.gain : spec ? 1.15 : peak;
     gain.gain.setValueAtTime(loud, now);
@@ -645,12 +677,18 @@ export function playClip(name: ClipName, peak = 0.72) {
     }
     src.connect(gain);
     gain.connect(sfx);
-    if (usable && menuVoice) {
+    const menuSound = name === "menuClick" || name === "menuOpen" || name === "menuClose";
+    if (menuSound && menuVoice) {
       try { menuVoice.stop(); } catch { /* already stopped */ }
     }
-    if (usable && spec) src.start(now, spec.offset, spec.dur);
-    else src.start(now);
-    if (usable) menuVoice = src;
+    if (packedChoice?.duration !== undefined) {
+      src.start(now, packedChoice.offset ?? 0, packedChoice.duration);
+    } else if (usable && spec) {
+      src.start(now, spec.offset, spec.dur);
+    } else {
+      src.start(now);
+    }
+    if (menuSound) menuVoice = src;
     src.onended = () => {
       if (menuVoice === src) menuVoice = null;
       src.disconnect();
@@ -696,8 +734,8 @@ let clickBuf: AudioBuffer | null = null;
 export function preloadSfx() {
   const audio = ensure();
   if (!audio) return;
-  const packClips = Object.values(PACK_CLIPS).flat();
-  const footsteps = Object.values(FOOTSTEP_SOUNDS).flatMap((surface) => [surface.soft, surface.hard]);
+  const packClips = Object.values(PACK_CLIPS).flat().map((clip) => clip.url);
+  const footsteps = Object.values(FOOTSTEP_SOUNDS).flatMap((surface) => [surface.soft.url, surface.hard.url]);
   for (const url of new Set([...Object.values(CLIPS), ...packClips, ...footsteps])) {
     void loadClip(audio, url);
   }
