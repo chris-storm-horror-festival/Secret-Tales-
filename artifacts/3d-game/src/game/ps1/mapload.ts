@@ -42,9 +42,9 @@ export type MapPack = {
 
 const WALKABLE_SURFACE =
   /road|straße|strasse|asphalt|fahrbahn|sidewalk|gehweg|boden|ground|plane|grass|gras|wiese|schotter|gravel|parkplatz|snow|floor|woodplank|stair|step|treppe|stufe|ramp|platform|podest/i;
-const WALKABLE_MARKER = /\(\s*(?:begehbar|begebar|beegbat)\s*\)/i;
-const COLLISION_MARKER = /\(\s*(?:kollision|wand|grenze)\s*\)/i;
-const WALL_MARKER = /\(\s*(?:wand|grenze)\s*\)/i;
+const WALKABLE_MARKER = /\([^)]*(?:begehbar|begebar|beegbat)[^)]*\)/i;
+const COLLISION_MARKER = /\([^)]*(?:kollision|wand|grenze)[^)]*\)/i;
+const WALL_MARKER = /\([^)]*(?:wand|grenze)[^)]*\)/i;
 const STAIR_SURFACE = /stair|step|treppe|stufe|ramp/i;
 
 function materialsOf(obj: THREE.Object3D) {
@@ -329,6 +329,9 @@ export function prepareMap(root: THREE.Object3D): MapPack {
       else blocks.push(foot(box, Math.min(0.18, shortSide * 0.08)));
       return;
     }
+    // The visible 3D guardrail is rendered normally; its separate Kollision
+    // mesh supplies the solid barrier so the visual mesh cannot double-block.
+    if (/\(\s*3d\s+objekte\s*\)/i.test(name)) return;
     if (name === "Tankstelle" || (lower === "cube" && box.min.y > 2.2 && wide > 8)) {
       if (name === "Tankstelle") blocks.push(...bakeWall(mesh));
       roof = { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, y: box.max.y };
