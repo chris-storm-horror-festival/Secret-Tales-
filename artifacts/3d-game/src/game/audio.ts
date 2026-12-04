@@ -484,6 +484,7 @@ export function playDread() {
 
 const CLIPS = {
   menuOpen: gameAsset("/audio/sfx/menu-open.wav"),
+  startGame: gameAsset("/audio/sfx/menu-open.wav"),
   menuClose: gameAsset("/audio/sfx/menu-close.wav"),
   menuClick: gameAsset("/audio/sfx/menu-click.wav"),
   pickup: gameAsset("/audio/sfx/pickup.wav"),
@@ -525,7 +526,7 @@ const PACK_CLIPS: Partial<Record<ClipName, PackedAudioClip[]>> = {
     packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
     packClip("SH Menu Blip 05.mp3", 0.12, 0.14),
   ],
-  menuOpen: [packClip("SH Start Game.mp3", 0.13, 2.7)],
+  startGame: [packClip("SH Start Game.mp3", 0.13, 2.7)],
   menuClose: [
     packClip("SH Map Open Close.mp3", 0.33, 0.56),
     packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
