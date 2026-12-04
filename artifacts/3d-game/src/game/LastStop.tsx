@@ -4,8 +4,12 @@ import { euro } from "@/game/data";
 import { MENU_POSTER } from "@/game/menuPoster";
 import { gameAsset } from "@/game/assets";
 import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
-import type { NightEngine, Snapshot, Difficulty } from "@/game/ps1/engine";
-import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel } from "@/game/ps1/engine";
+import { NightEngine as Engine, GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel, type Snapshot, type Difficulty } from "@/game/ps1/engine";
+import { prepareEpilog, prepareKatzenelnbogen } from "@/game/ps1/katzenelnbogen";
+import { prepareMap } from "@/game/ps1/mapload";
+import { installKikoCharacter } from "@/game/ps1/actors";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { Shelf } from "@/game/Shelf";
 import DifficultySelection from "@/components/MapSelection";
 import ChapterSelection from "@/components/ChapterSelection";
@@ -839,11 +843,6 @@ export function LastStop() {
 
     void (async () => {
       try {
-        const [{ NightEngine: Engine }, { GLTFLoader }, { DRACOLoader }] = await Promise.all([
-          import("@/game/ps1/engine"),
-          import("three/addons/loaders/GLTFLoader.js"),
-          import("three/addons/loaders/DRACOLoader.js"),
-        ]);
         draco = new DRACOLoader();
         draco.setDecoderPath(gameAsset("/draco/"));
         const loader = new GLTFLoader();
@@ -856,9 +855,7 @@ export function LastStop() {
           await paint("Kiko vorbereiten", 58);
           const character = await loadModel(loader, "/models/kiko-player.glb", 60, 34);
           if (dead) return;
-          const { prepareEpilog } = await import("@/game/ps1/katzenelnbogen");
           const mapPack = prepareEpilog(map.scene);
-          const { installKikoCharacter } = await import("@/game/ps1/actors");
           installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
           await paint("Epilog-Welt vorbereiten", 96);
           engine = new Engine(canvas, mapPack, {
@@ -879,9 +876,7 @@ export function LastStop() {
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
           if (dead) return;
-          const { prepareKatzenelnbogen } = await import("@/game/ps1/katzenelnbogen");
           const mapPack = prepareKatzenelnbogen(map.scene);
-          const { installKikoCharacter } = await import("@/game/ps1/actors");
           installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
           await paint("Welt wird vorbereitet", 96);
           engine = new Engine(canvas, mapPack, {
@@ -1001,7 +996,6 @@ export function LastStop() {
           await paint("Karte Bergheim", 40);
           const map = await loadModel(loader, "/models/bergheim.bin?v=14", 42, 46);
           if (dead) return;
-          const { prepareMap } = await import("@/game/ps1/mapload");
           await paint("Welt wird vorbereitet", 92);
           engine = new Engine(canvas, prepareMap(map.scene));
           await paint("Gegner laden", 96);
