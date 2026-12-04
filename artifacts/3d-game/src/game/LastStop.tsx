@@ -661,6 +661,7 @@ export function LastStop() {
     }
     if (gate !== "menu") return;
     unlockAudio();
+    return;
   }, [gate]);
 
   useEffect(() => {
