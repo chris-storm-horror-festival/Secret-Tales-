@@ -1635,7 +1635,8 @@ export class NightEngine {
     if (!foe) return false;
     const pfx = Math.sin(this.bodyYaw);
     const pfz = Math.cos(this.bodyYaw);
-    let spot = this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
+    let spot: { x: number; z: number; score?: number } | null =
+      this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
     if (!spot) spot = this.flankSpot(-pfx * 4.2, -pfz * 4.2, false);
 
     // V5 may have wider authored collision footprints than the previous map.
