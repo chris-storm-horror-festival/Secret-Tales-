@@ -299,7 +299,7 @@ export function prepareMap(root: THREE.Object3D): MapPack {
     const mesh = obj as THREE.Mesh;
     const name = mesh.name;
     const lower = name.toLowerCase();
-    if (/himmel|sky|markier|shadow|schatten|leaf|leaves|treeline|tree|trunk|plant|bush|grass|flower|cable|wire|background/.test(lower)) return;
+    if (/himmel|sky|markier|shadow|schatten|leaf|leaves|treeline|tree|trunk|plant|bush|flower|cable|wire|background/.test(lower)) return;
     const box = fastBox(mesh);
     if (!box || box.isEmpty()) return;
     const height = box.max.y - box.min.y;
