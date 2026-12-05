@@ -492,6 +492,13 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
   // is not reliable for every freshly parsed GLB, especially before its first
   // skeleton update, so do not depend on BufferGeometry.boundingBox here.
   model.updateWorldMatrix(true, true);
+  // Calculate the actual skinned bind-pose, not just the un-deformed source
+  // positions. Mixamo vertices are stored in armature space in some FBX exports.
+  model.traverse((object) => {
+    const skinned = object as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh) skinned.skeleton.update();
+  });
+
   const bounds = new THREE.Box3();
   const point = new THREE.Vector3();
   let vertexCount = 0;
@@ -503,7 +510,12 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
     if (!position || position.count === 0) return;
 
     for (let index = 0; index < position.count; index += 1) {
-      point.fromBufferAttribute(position, index).applyMatrix4(mesh.matrixWorld);
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        (mesh as THREE.SkinnedMesh).getVertexPosition(index, point);
+      } else {
+        point.fromBufferAttribute(position, index);
+      }
+      point.applyMatrix4(mesh.matrixWorld);
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) continue;
       bounds.expandByPoint(point);
       vertexCount += 1;
@@ -569,30 +581,42 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   model.scale.setScalar(fittedHeight / height);
   const bounds = getKikoRestBounds(model);
   model.position.y -= bounds.min.y;
+  model.visible = true;
   model.updateMatrixWorld(true);
   model.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
+    mesh.visible = true;
     mesh.frustumCulled = false;
-    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const standard = material as THREE.MeshStandardMaterial;
-      standard.fog = true;
-      if ("metalness" in standard) standard.metalness = 0;
-      if ("roughness" in standard) standard.roughness = 1;
-      standard.transparent = false;
-      standard.opacity = 1;
-      standard.alphaTest = 0;
-      standard.depthWrite = true;
-      standard.side = THREE.DoubleSide;
-      applyPs1(standard);
-      if (standard.map) {
-        standard.map.colorSpace = THREE.SRGBColorSpace;
-        standard.map.magFilter = THREE.NearestFilter;
-        standard.map.minFilter = THREE.LinearMipmapLinearFilter;
-        standard.map.generateMipmaps = true;
-        standard.map.needsUpdate = true;
+    mesh.renderOrder = 2;
+
+    const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const gameMaterials = sourceMaterials.map((source) => {
+      const gltfMaterial = source as THREE.MeshStandardMaterial;
+      const material = new THREE.MeshLambertMaterial({
+        map: gltfMaterial.map ?? null,
+        color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
+        vertexColors: mesh.geometry.hasAttribute("color"),
+        flatShading: true,
+        dithering: true,
+        transparent: false,
+        opacity: 1,
+        alphaTest: 0,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+      });
+      material.fog = true;
+      if (material.map) {
+        material.map.colorSpace = THREE.SRGBColorSpace;
+        material.map.magFilter = THREE.NearestFilter;
+        material.map.minFilter = THREE.NearestFilter;
+        material.map.generateMipmaps = false;
+        material.map.needsUpdate = true;
       }
-    }
+      applyPs1(material);
+      return material;
+    });
+    mesh.material = Array.isArray(mesh.material) ? gameMaterials : gameMaterials[0];
   });
 
   kikoTemplate = model;
@@ -617,6 +641,11 @@ function makeKiko(): Actor {
       actions[key].clampWhenFinished = true;
     }
   }
+  // Start with a visible idle pose immediately; do not wait for the first
+  // gameplay tick to activate an AnimationAction.
+  const initialAction = actions.idle ?? actions.walk ?? actions.run;
+  initialAction?.reset().play();
+  mixer.update(0);
   const empty = () => new THREE.Group();
   return {
     root,
