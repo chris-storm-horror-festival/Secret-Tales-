@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
 from mathutils.kdtree import KDTree
 
@@ -519,62 +520,12 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
-    # The source FBX skin mesh is stored at 0.01 object scale, while the
-    # Mixamo bones and the original Meshy OBJ are in metre-like rig space.
-    # Matching OBJ to the tiny FBX mesh bounds shrinks the visible body 100x.
-    # Use the actual rest-bone envelope in the skin object's local space.
-    bpy.context.view_layer.update()
-    armature_to_skin = skinned_mesh.matrix_world.inverted_safe() @ armature.matrix_world
-    rig_min = Vector((float("inf"),) * 3)
-    rig_max = Vector((float("-inf"),) * 3)
-    for bone in armature.data.bones:
-        for endpoint in (bone.head_local, bone.tail_local):
-            point = armature_to_skin @ endpoint
-            rig_min.x = min(rig_min.x, point.x)
-            rig_min.y = min(rig_min.y, point.y)
-            rig_min.z = min(rig_min.z, point.z)
-            rig_max.x = max(rig_max.x, point.x)
-            rig_max.y = max(rig_max.y, point.y)
-            rig_max.z = max(rig_max.z, point.z)
-
-    new_data = obj_mesh.data.copy()
-    new_data.name = "Kiko Original OBJ Geometry"
-    obj_min = Vector((float("inf"),) * 3)
-    obj_max = Vector((float("-inf"),) * 3)
-    for vertex in new_data.vertices:
-        obj_min.x = min(obj_min.x, vertex.co.x)
-        obj_min.y = min(obj_min.y, vertex.co.y)
-        obj_min.z = min(obj_min.z, vertex.co.z)
-        obj_max.x = max(obj_max.x, vertex.co.x)
-        obj_max.y = max(obj_max.y, vertex.co.y)
-        obj_max.z = max(obj_max.z, vertex.co.z)
-
-    rig_size = rig_max - rig_min
-    obj_size = obj_max - obj_min
-    if min(rig_size) <= 1e-8 or min(obj_size) <= 1e-8:
-        raise RuntimeError("Kiko OBJ or Mixamo rig has a zero-sized axis")
-    rig_center = (rig_min + rig_max) * 0.5
-    obj_center = (obj_min + obj_max) * 0.5
-    axis_scale = Vector((
-        rig_size.x / obj_size.x,
-        rig_size.y / obj_size.y,
-        rig_size.z / obj_size.z,
-    ))
-    log(
-        "Original OBJ aligned to Mixamo bone envelope (not tiny FBX mesh bounds): "
-        f"obj_size={[round(v, 5) for v in obj_size]}, "
-        f"rig_size={[round(v, 5) for v in rig_size]}, "
-        f"axis_scale={[round(v, 5) for v in axis_scale]}"
-    )
-    if min(axis_scale) < 0.25 or max(axis_scale) > 4.0:
-        raise RuntimeError(
-            "OBJ-to-rig scale is implausible; refusing to export an invisible Kiko: "
-            f"{[round(v, 5) for v in axis_scale]}"
-        )
-
-    # The OBJ and Idle.fbx were exported from the same Meshy retopology.
-    # Use the exact vertex-index correspondence when topology matches. This
-    # preserves skin weights without using the tiny 0.01-scale FBX vertices.
+    # The OBJ and the FBX skin can have different object transforms and
+    # coordinate bases even when their topology/index order is identical.
+    # A bounding-box fit to bone endpoints is not a valid skin registration:
+    # bone envelopes are smaller than the body surface and anisotropic fitting
+    # distorts the body. Register OBJ vertices directly against the FBX skin
+    # vertices in the exact mesh-local coordinate system used by its weights.
     topology_matches = (
         len(source_mesh.vertices) == len(new_data.vertices)
         and len(source_mesh.polygons) == len(new_data.polygons)
@@ -588,14 +539,69 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             "Original OBJ and Idle.fbx skin topology differ; refusing unsafe weight transfer"
         )
 
+    source_positions = np.asarray(
+        [tuple(vertex.co) for vertex in source_mesh.vertices],
+        dtype=np.float64,
+    )
+    obj_positions = np.asarray(
+        [tuple(vertex.co) for vertex in new_data.vertices],
+        dtype=np.float64,
+    )
+    design = np.column_stack((obj_positions, np.ones(len(obj_positions), dtype=np.float64)))
+
+    try:
+        coefficients, _residuals, rank, _singular = np.linalg.lstsq(
+            design,
+            source_positions,
+            rcond=None,
+        )
+        affine_positions = design @ coefficients
+        errors = np.linalg.norm(affine_positions - source_positions, axis=1)
+        source_diagonal = float(np.linalg.norm(np.ptp(source_positions, axis=0)))
+        rms_error = float(np.sqrt(np.mean(errors ** 2)))
+        max_error = float(np.max(errors))
+        linear = coefficients[:3, :]
+        linear_scales = np.linalg.svd(linear, compute_uv=False)
+        determinant = float(np.linalg.det(linear))
+        rms_ratio = rms_error / max(source_diagonal, 1e-8)
+        max_ratio = max_error / max(source_diagonal, 1e-8)
+
+        affine_is_safe = (
+            rank == 4
+            and determinant > 1e-8
+            and float(np.min(linear_scales)) >= 0.25
+            and float(np.max(linear_scales)) <= 4.0
+            and rms_ratio <= 0.035
+            and max_ratio <= 0.12
+        )
+    except np.linalg.LinAlgError as exc:
+        log(f"OBJ affine registration failed ({exc}); using the original FBX skin vertices")
+        affine_is_safe = False
+        rms_ratio = float("inf")
+        max_ratio = float("inf")
+        determinant = 0.0
+
+    if affine_is_safe:
+        for index, vertex in enumerate(new_data.vertices):
+            vertex.co = Vector(tuple(float(value) for value in affine_positions[index]))
+        registration_mode = "OBJ affine-registered to FBX skin coordinates"
+    else:
+        # Safe fallback: exact FBX skin positions keep the original Mixamo
+        # weights and inverse-bind matrices coherent. We still preserve the
+        # OBJ topology, UV layer and original Meshy texture/material below.
+        for index, vertex in enumerate(new_data.vertices):
+            vertex.co = source_mesh.vertices[index].co.copy()
+        registration_mode = "FBX skin positions retained; original OBJ UVs/texture"
+
+    log(
+        f"OBJ-to-FBX skin registration: mode={registration_mode}, "
+        f"vertices={len(new_data.vertices)}, "
+        f"rms_error={rms_ratio:.5%}, max_error={max_ratio:.5%}, "
+        f"affine_determinant={determinant:.6f}"
+    )
+
     weight_sources = list(range(len(new_data.vertices)))
     distances = [0.0] * len(new_data.vertices)
-    for vertex in new_data.vertices:
-        vertex.co = Vector((
-            rig_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
-            rig_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
-            rig_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
-        ))
 
     # Replace the FBX geometry, but keep the armature object, mesh object
     # transform, parent and existing Armature modifier.
