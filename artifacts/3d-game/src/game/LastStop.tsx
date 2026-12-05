@@ -495,8 +495,6 @@ function PauseMenu({
 
 function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
   const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit">("psx-enter");
-  const [soundStartedUi, setSoundStartedUi] = useState(false);
-  const playSoundRef = useRef<(() => void) | null>(null);
   const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
@@ -505,103 +503,34 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
 
   useEffect(() => {
     let alive = true;
-    let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
-    let soundStarted = false;
-    let soundAttempting = false;
-    const mp3Url = gameAsset("/audio/psx1-boot-ident.mp3");
-    const wavUrl = gameAsset("/audio/psx1-boot-ident.wav");
-    const sound = new Audio(mp3Url);
-    let usingWavFallback = false;
-    sound.preload = "auto";
-    sound.volume = 1;
-    sound.addEventListener("error", () => {
-      // If the browser cannot decode the MP3, try the normalized PCM WAV.
-      if (alive && !usingWavFallback) {
-        usingWavFallback = true;
-        sound.src = wavUrl;
-        sound.load();
-      }
-    });
-    sound.load();
-
-    const playBootSound = (fromUserGesture = false) => {
-      if (!alive || (activeStage !== "psx-enter" && activeStage !== "psx-exit") || soundStarted) return;
-      // A user gesture must be allowed to retry even while an autoplay
-      // rejection is still settling.
-      if (soundAttempting && !fromUserGesture) return;
-      if (fromUserGesture && soundAttempting) {
-        sound.pause();
-        soundAttempting = false;
-      }
-      soundAttempting = true;
-      try {
-        sound.currentTime = 0;
-      } catch {
-        // The browser may not have loaded metadata yet; play() can still queue.
-      }
-      const attempt = sound.play();
-      if (attempt && typeof attempt.then === "function") {
-        attempt.then(() => {
-          soundStarted = true;
-          soundAttempting = false;
-          if (alive) setSoundStartedUi(true);
-        }).catch(() => {
-          soundAttempting = false;
-          // Audible autoplay is restricted by some browsers. The same sound
-          // is retried synchronously on the first click, tap or key press.
-          if (alive) setSoundStartedUi(false);
-        });
-      } else {
-        soundStarted = true;
-        soundAttempting = false;
-      }
-    };
-
-    const unlockDuringBoot = () => playBootSound(true);
-    playSoundRef.current = unlockDuringBoot;
-    window.addEventListener("keydown", unlockDuringBoot, true);
-
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
     const run = async () => {
-      // Attempt immediately; browsers that block audible autoplay expose a
-      // small click/tap/key hint while the PSX logo is still on screen.
-      window.setTimeout(playBootSound, 120);
-
+      // PSX 1 logo.
       await wait(3550);
       if (!alive) return;
-      activeStage = "psx-exit";
       setStage("psx-exit");
-
-      // Let the complete exit animation finish, then show a clean white card
-      // before NEXA enters. This prevents the two logo layers from overlapping.
       await wait(2150);
       if (!alive) return;
-      activeStage = "nexa-blank";
+
+      // Clean white gap between the two independent brand cards.
       setStage("nexa-blank");
       await wait(360);
       if (!alive) return;
 
-      activeStage = "nexa-enter";
+      // NEXA logo.
       setStage("nexa-enter");
       await wait(3550);
       if (!alive) return;
-      activeStage = "nexa-exit";
       setStage("nexa-exit");
       await wait(2150);
       if (!alive) return;
 
-      sound.pause();
       onCompleteRef.current();
     };
 
     void run();
     return () => {
       alive = false;
-      sound.pause();
-      sound.removeAttribute("src");
-      sound.load();
-      playSoundRef.current = null;
-      window.removeEventListener("keydown", unlockDuringBoot, true);
     };
   }, []);
 
@@ -617,16 +546,6 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             className="brand-boot-logo brand-boot-logo-psx"
             draggable={false}
           />
-          {!soundStartedUi && psxVisible ? (
-            <button
-              type="button"
-              className="brand-boot-sound-hint"
-              onClick={() => playSoundRef.current?.()}
-              aria-label="Boot-Sound starten"
-            >
-              SOUND STARTEN
-            </button>
-          ) : null}
         </div>
       ) : nexaVisible ? (
         <div className={`brand-boot-stage brand-boot-nexa ${stage === "nexa-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
@@ -693,12 +612,12 @@ function BootScreen({
 
   useEffect(() => {
     if (gate !== "press") return;
-    const go = (event: Event) => {
+    const go = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       event.preventDefault();
       onPress();
     };
     window.addEventListener("keydown", go);
-    window.addEventListener("pointerdown", go);
     let raf = 0;
     let held = false;
     const tick = () => {
@@ -709,19 +628,13 @@ function BootScreen({
           if (pad?.connected && pad.buttons.some((button) => button.pressed || button.value > 0.5)) down = true;
         }
       }
-      if (down && !held) {
-        window.requestAnimationFrame(() => {
-          unlockAudio();
-          onPress();
-        });
-      }
+      if (down && !held) onPress();
       held = down;
       raf = window.requestAnimationFrame(tick);
     };
     raf = window.requestAnimationFrame(tick);
     return () => {
       window.removeEventListener("keydown", go);
-      window.removeEventListener("pointerdown", go);
       window.cancelAnimationFrame(raf);
     };
   }, [gate, onPress]);
@@ -747,10 +660,12 @@ function BootScreen({
         </div>
       ) : null}
       {gate === "press" ? (
-        <div className="grid h-full place-items-center">
-          <p className="animate-pulse px-6 text-center font-display text-sm tracking-[0.32em] sm:text-base">
-            BELIEBIGE TASTE DRÜCKEN
-          </p>
+        <div className="boot-start-screen absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black px-6 text-center">
+          <div className="boot-start-mark" aria-hidden="true">PSX 1</div>
+          <button type="button" className="boot-start-button" onClick={onPress}>
+            START BOOTEN
+          </button>
+          <p className="boot-start-hint">KLICKEN · ENTER / SPACE · GAMEPAD A</p>
         </div>
       ) : null}
       {gate === "load" ? (
@@ -781,16 +696,39 @@ export function LastStop() {
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("brand");
+  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("press");
+  const bootSoundRef = useRef<HTMLAudioElement | null>(null);
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
   const wantsStart = useRef<boolean | null>(null);
   const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "menu" : current)), []);
   const pressBoot = useCallback(() => {
+    // This handler runs directly from the START BOOTEN click/key gesture.
+    // Start the supplied PSX ident here so Safari can authorize audible playback.
     unlockAudio();
-    playClip("menuClick", 0.7);
-    setGate("menu");
+    playClip("menuClick", 0.22);
+
+    const previous = bootSoundRef.current;
+    if (previous) previous.pause();
+
+    const sound = new Audio(gameAsset("/audio/psx1-boot-ident.mp3"));
+    let wavFallback = false;
+    sound.preload = "auto";
+    sound.volume = 1;
+    sound.addEventListener("error", () => {
+      if (wavFallback) return;
+      wavFallback = true;
+      sound.src = gameAsset("/audio/psx1-boot-ident.wav");
+      sound.load();
+      void sound.play().catch(() => {});
+    });
+    bootSoundRef.current = sound;
+    void sound.play().catch(() => {
+      // The audio element also has a normalized PCM WAV fallback.
+    });
+
+    setGate("brand");
   }, []);
 
   useEffect(() => {
@@ -1310,7 +1248,15 @@ export function LastStop() {
   return (
     <main className="relative flex h-svh w-full items-center justify-center overflow-hidden bg-black text-paper">
       <div className="game-stage relative overflow-hidden bg-asphalt">
-      {gate === "brand" ? <BrandBootSequence onComplete={() => setGate("intro")} /> : null}
+      {gate === "brand" ? (
+        <BrandBootSequence
+          onComplete={() => {
+            bootSoundRef.current?.pause();
+            bootSoundRef.current = null;
+            setGate("intro");
+          }}
+        />
+      ) : null}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]"
