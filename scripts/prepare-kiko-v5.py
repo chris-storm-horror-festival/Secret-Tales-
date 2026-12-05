@@ -227,9 +227,8 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
         )
 
     target_anim = target_armature.animation_data_create()
+    # Clearing the Action already clears its slot in Blender 4.5.
     target_anim.action = None
-    if hasattr(target_anim, "action_slot"):
-        target_anim.action_slot = None
     if hasattr(target_anim, "use_nla"):
         target_anim.use_nla = False
 
