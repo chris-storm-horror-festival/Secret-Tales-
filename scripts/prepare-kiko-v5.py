@@ -906,7 +906,7 @@ def validate_glb_animations(path: Path, gltf):
                 if target_node_index is not None
                 else ""
             )
-            if channel["target"].get("path") == "translation" and normalized_bone_name(target_node_name) != "mixamorigHips":
+            if channel["target"].get("path") == "translation" and normalized_bone_name(target_node_name) != "hips":
                 translation_span = max(
                     max(sample[component] for sample in output_samples)
                     - min(sample[component] for sample in output_samples)
