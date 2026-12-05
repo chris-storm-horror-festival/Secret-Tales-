@@ -288,6 +288,11 @@ def main():
     for track in list(animation_data.nla_tracks):
         animation_data.nla_tracks.remove(track)
 
+    # Export only the explicitly named clips; the original imported base take
+    # is already copied as "Idle" and would otherwise create a duplicate take.
+    if base_action and base_action.name in bpy.data.actions:
+        bpy.data.actions.remove(base_action)
+
     for label, action in copied_actions:
         action.name = label
         start = int(round(action.frame_range[0]))
