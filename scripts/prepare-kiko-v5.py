@@ -367,6 +367,7 @@ def normalize_meshes_to_armature(meshes, armature) -> None:
     coordinates are much smaller than the rig. Correct mesh data before the
     glTF exporter creates skin and inverse-bind matrices.
     """
+    previous_pose_position = armature.data.pose_position
     armature.data.pose_position = "REST"
     bpy.context.view_layer.update()
 
@@ -431,11 +432,18 @@ def normalize_meshes_to_armature(meshes, armature) -> None:
                 "around its bind-pose centre to match the Mixamo rig"
             )
 
+    # Restore the imported armature's animation mode after measuring its
+    # bind-pose dimensions. Leaving this at REST makes Blender ignore every
+    # FBX/NLA action, which exports eight named but completely static clips.
+    armature.data.pose_position = previous_pose_position or "POSE"
+    if armature.data.pose_position != "POSE":
+        armature.data.pose_position = "POSE"
     bpy.context.view_layer.update()
     if corrected == 0:
         log("Kiko mesh dimensions already match the Mixamo rig; no correction applied")
     else:
         log(f"Kiko mesh normalization complete: {corrected} mesh object(s) corrected")
+    log(f"Restored Mixamo armature pose mode: {armature.data.pose_position}")
 
 
 def install_original_obj_mesh(skinned_mesh, armature) -> None:
