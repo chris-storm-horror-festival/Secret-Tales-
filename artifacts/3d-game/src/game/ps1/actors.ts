@@ -631,11 +631,15 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   model.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || !mesh.geometry) return;
-    mesh.skeleton.update();
+    // Use the rest-space vertex positions for sizing and floor alignment.
+    // SkinnedMesh.getVertexPosition() applies the current bone pose and can
+    // collapse the bounds during the first imported Mixamo frame; that made
+    // the scale fit depend on an animation sample (the reported 0.58 m).
+    // Skin deformation is still used for rendering by Three.js.
     const position = mesh.geometry.getAttribute("position");
     if (!position) return;
     for (let index = 0; index < position.count; index += 1) {
-      mesh.getVertexPosition(index, point);
+      point.fromBufferAttribute(position, index);
       point.applyMatrix4(mesh.matrixWorld);
       if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
         bounds.expandByPoint(point);
