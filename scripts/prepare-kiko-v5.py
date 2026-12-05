@@ -57,12 +57,20 @@ def import_fbx(path: Path):
     before_actions = set(bpy.data.actions)
     before_images = set(bpy.data.images)
 
-    bpy.ops.import_scene.fbx(
-        filepath=str(path),
-        use_anim=True,
-        use_custom_normals=True,
-        automatic_bone_orientation=False,
-    )
+    importer = bpy.ops.import_scene.fbx
+    available = {prop.identifier for prop in importer.get_rna_type().properties}
+    requested = {
+        "filepath": str(path),
+        "use_anim": True,
+        "use_animation": True,
+        "use_custom_normals": True,
+        "automatic_bone_orientation": False,
+        "use_image_search": True,
+    }
+    options = {key: value for key, value in requested.items() if key in available}
+    if "use_anim" not in available and "use_animation" not in available:
+        log(f"{path.name}: FBX importer has no explicit animation toggle; using importer default")
+    importer(**options)
 
     objects = set(bpy.data.objects) - before_objects
     actions = set(bpy.data.actions) - before_actions
@@ -302,21 +310,29 @@ def main():
     if not hasattr(bpy.ops.export_scene, "gltf"):
         raise RuntimeError("Blender glTF export operator is not installed")
 
-    bpy.ops.export_scene.gltf(
-        filepath=str(OUTPUT),
-        export_format="GLB",
-        use_selection=True,
-        export_animations=True,
-        export_animation_mode="ACTIONS",
-        export_force_sampling=True,
-        export_skins=True,
-        export_materials="EXPORT",
-        export_image_format="JPEG",
-        export_jpeg_quality=88,
-        export_cameras=False,
-        export_lights=False,
-        export_apply=True,
-    )
+    exporter = bpy.ops.export_scene.gltf
+    export_available = {prop.identifier for prop in exporter.get_rna_type().properties}
+    requested_export = {
+        "filepath": str(OUTPUT),
+        "export_format": "GLB",
+        "use_selection": True,
+        "export_animations": True,
+        "export_animation_mode": "ACTIONS",
+        "export_force_sampling": True,
+        "export_skins": True,
+        "export_materials": "EXPORT",
+        "export_image_format": "JPEG",
+        "export_jpeg_quality": 88,
+        "export_cameras": False,
+        "export_lights": False,
+        "export_apply": True,
+    }
+    export_options = {
+        key: value for key, value in requested_export.items()
+        if key in export_available
+    }
+    log(f"Blender glTF exporter options: {sorted(export_options)}")
+    exporter(**export_options)
 
     gltf = read_glb_json(OUTPUT)
     animation_names = [item.get("name", "") for item in gltf.get("animations", [])]
