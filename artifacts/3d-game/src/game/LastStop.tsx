@@ -514,7 +514,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     sound.load();
 
     const playBootSound = (fromUserGesture = false) => {
-      if (!alive || activeStage !== "psx-enter" || soundStarted) return;
+      if (!alive || (activeStage !== "psx-enter" && activeStage !== "psx-exit") || soundStarted) return;
       // A user gesture must be allowed to retry even while an autoplay
       // rejection is still settling.
       if (soundAttempting && !fromUserGesture) return;
@@ -606,7 +606,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             className="brand-boot-logo brand-boot-logo-psx"
             draggable={false}
           />
-          {!soundStartedUi && stage === "psx-enter" ? (
+          {!soundStartedUi && psxVisible ? (
             <button
               type="button"
               className="brand-boot-sound-hint"
