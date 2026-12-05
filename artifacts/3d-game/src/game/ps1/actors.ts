@@ -523,8 +523,23 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
   });
 
   const geometryHeight = bounds.getSize(new THREE.Vector3()).y;
-  if (vertexCount > 0 && !bounds.isEmpty() && Number.isFinite(geometryHeight) && geometryHeight >= 0.2) {
-    return bounds;
+  // Do not impose a metre-sized minimum here: some FBX exports carry a 0.01
+  // armature object scale, so valid source-space mesh bounds can be centimetres.
+  if (vertexCount > 0 && !bounds.isEmpty() && Number.isFinite(geometryHeight) && geometryHeight > 0.001) {
+    // When the source mesh is still tiny relative to the rig, use the rig's
+    // full height below instead of magnifying an incomplete bind-pose AABB.
+    const measuredBoneBounds = new THREE.Box3();
+    const measuredBonePoint = new THREE.Vector3();
+    model.traverse((object) => {
+      const bone = object as THREE.Bone;
+      if (!bone.isBone) return;
+      bone.getWorldPosition(measuredBonePoint);
+      measuredBoneBounds.expandByPoint(measuredBonePoint);
+    });
+    const rigHeight = measuredBoneBounds.getSize(new THREE.Vector3()).y;
+    if (!Number.isFinite(rigHeight) || rigHeight <= 0.001 || geometryHeight >= rigHeight * 0.35) {
+      return bounds;
+    }
   }
 
   // Fallback for exporters that encode the skinned mesh around the origin but
@@ -542,7 +557,7 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
   });
 
   const boneHeight = boneBounds.getSize(new THREE.Vector3()).y;
-  if (boneCount > 1 && !boneBounds.isEmpty() && Number.isFinite(boneHeight) && boneHeight >= 0.2) {
+  if (boneCount > 1 && !boneBounds.isEmpty() && Number.isFinite(boneHeight) && boneHeight > 0.001) {
     return boneBounds;
   }
 
@@ -555,7 +570,9 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
   const restBounds = getKikoRestBounds(model);
   const measuredHeight = restBounds.getSize(new THREE.Vector3()).y;
-  const height = Number.isFinite(measuredHeight) && measuredHeight >= 0.2 ? measuredHeight : 1.8;
+  // The GLB armature may still carry the source FBX's 0.01 object scale.
+  // Centimetre-sized bounds are valid inputs for fitting to the in-game height.
+  const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
