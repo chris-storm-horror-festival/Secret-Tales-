@@ -293,8 +293,9 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
-    # Convert OBJ positions to the skinned FBX object's local rest-pose space.
-    obj_to_skin = skinned_mesh.matrix_world.inverted_safe() @ obj_mesh.matrix_world
+    # FBX and OBJ importers apply different object-level unit transforms.
+    # Align their local rest-pose bounds explicitly instead of multiplying
+    # OBJ coordinates by the FBX object's inverse world scale.
     new_data = obj_mesh.data.copy()
     new_data.name = "Kiko Original OBJ Geometry"
     nearest_tree = KDTree(len(source_mesh.vertices))
@@ -310,12 +311,44 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
         nearest_tree.insert(vertex.co, vertex.index)
     nearest_tree.balance()
 
-    source_diagonal = (source_max - source_min).length
+    obj_min = Vector((float("inf"),) * 3)
+    obj_max = Vector((float("-inf"),) * 3)
+    for vertex in new_data.vertices:
+        obj_min.x = min(obj_min.x, vertex.co.x)
+        obj_min.y = min(obj_min.y, vertex.co.y)
+        obj_min.z = min(obj_min.z, vertex.co.z)
+        obj_max.x = max(obj_max.x, vertex.co.x)
+        obj_max.y = max(obj_max.y, vertex.co.y)
+        obj_max.z = max(obj_max.z, vertex.co.z)
+
+    source_size = source_max - source_min
+    obj_size = obj_max - obj_min
+    if min(source_size) <= 1e-8 or min(obj_size) <= 1e-8:
+        raise RuntimeError("Kiko OBJ or FBX mesh has a zero-sized axis")
+    source_center = (source_min + source_max) * 0.5
+    obj_center = (obj_min + obj_max) * 0.5
+    axis_scale = Vector((
+        source_size.x / obj_size.x,
+        source_size.y / obj_size.y,
+        source_size.z / obj_size.z,
+    ))
+    log(
+        "OBJ/FBX local bounds alignment: "
+        f"obj_size={[round(v, 5) for v in obj_size]}, "
+        f"fbx_size={[round(v, 5) for v in source_size]}, "
+        f"axis_scale={[round(v, 5) for v in axis_scale]}"
+    )
+
+    source_diagonal = source_size.length
     max_allowed_distance = max(source_diagonal * 0.08, 0.0001)
     weight_sources = []
     distances = []
     for vertex in new_data.vertices:
-        vertex.co = obj_to_skin @ vertex.co
+        vertex.co = Vector((
+            source_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
+            source_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
+            source_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
+        ))
         _nearest_co, source_index, distance = nearest_tree.find(vertex.co)
         if source_index is None:
             raise RuntimeError(f"Could not find FBX skin weights for OBJ vertex {vertex.index}")
