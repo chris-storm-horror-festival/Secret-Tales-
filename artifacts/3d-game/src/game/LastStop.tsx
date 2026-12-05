@@ -1433,6 +1433,7 @@ const GAIT_LABEL = {
   walk: "GEHEN",
   back: "ZURÜCK",
   run: "SPRINT",
+  hurt: "VERLETZT",
   shove: "SCHUBSEN",
   die: "STERBEN",
 } as const;
