@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import struct
 import sys
@@ -133,23 +134,27 @@ def import_fbx(path: Path):
 
 
 def copy_and_retarget_action(action, label: str, source_armature, target_armature):
-    """Bake a Mixamo FBX action onto the final OBJ/Idle armature.
+    """Retarget Mixamo animation by rest-pose-relative bone matrices.
 
-    Blender 4.5's imported FBX Action Slots can retain source-object bindings
-    even when F-curves are copied or an NLA strip is assigned a new slot.
-    Evaluate the source armature and key the resulting pose on the final rig.
-    keyframe_insert creates the correct Action Slot for the target armature.
+    Directly copying pose-bone local Euler/quaternion values is unsafe when
+    FBX import bone rolls or armature object transforms differ between files.
+    Convert each source bone pose into a world-space delta from its own rest
+    matrix, then apply that delta to the corresponding target rest matrix.
+    Bake the resulting target matrices into a native target-armature Action.
     """
-    source_names = {normalized_bone_name(bone.name) for bone in source_armature.data.bones}
-    target_lookup = {
-        normalized_bone_name(bone.name): bone.name
-        for bone in target_armature.data.bones
+    source_lookup = {
+        normalized_bone_name(bone.name): bone
+        for bone in source_armature.pose.bones
     }
-    shared = source_names & set(target_lookup)
-    ratio = len(shared) / max(1, len(source_names))
+    target_lookup = {
+        normalized_bone_name(bone.name): bone
+        for bone in target_armature.pose.bones
+    }
+    shared = set(source_lookup) & set(target_lookup)
+    ratio = len(shared) / max(1, len(source_lookup))
     if ratio < 0.85:
         raise RuntimeError(
-            f"Skeleton mismatch for {label}: only {len(shared)}/{len(source_names)} "
+            f"Skeleton mismatch for {label}: only {len(shared)}/{len(source_lookup)} "
             "Mixamo bones match the base rig"
         )
 
@@ -166,55 +171,87 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     if source_slot is not None and hasattr(source_anim, "action_slot"):
         source_anim.action_slot = source_slot
 
+    # Convert source and target rest matrices to world space once. This
+    # compensates for FBX files whose bone-roll or object-space bases differ.
+    target_world_inverse = target_armature.matrix_world.inverted_safe()
+    target_rest_world = {}
+    rest_translation_delta = 0.0
+    rest_rotation_delta = 0.0
+    for normalized, source_bone in source_lookup.items():
+        target_bone = target_lookup.get(normalized)
+        if target_bone is None:
+            continue
+        source_rest_world = source_armature.matrix_world @ source_bone.bone.matrix_local
+        target_rest_world_matrix = target_armature.matrix_world @ target_bone.bone.matrix_local
+        target_rest_world[normalized] = target_rest_world_matrix.copy()
+
+        rest_delta = source_rest_world.inverted_safe() @ target_rest_world_matrix
+        rest_translation_delta = max(
+            rest_translation_delta,
+            rest_delta.to_translation().length,
+        )
+        rest_quaternion = rest_delta.to_quaternion()
+        rest_rotation_delta = max(
+            rest_rotation_delta,
+            rest_quaternion.angle,
+        )
+
+    log(
+        f"  rest-pose retarget {label}: matched bones={len(shared)}, "
+        f"max rest translation delta={rest_translation_delta:.5f} m, "
+        f"max rest rotation delta={math.degrees(rest_rotation_delta):.2f} deg"
+    )
+
     start = int(round(action.frame_range[0]))
     end = int(round(action.frame_range[1]))
     frames = list(range(start, end + 1))
     if len(frames) < 2:
         raise RuntimeError(f"Animation {label} has fewer than two sample frames")
 
-    # Capture the evaluated source pose before replacing anything on the base
-    # armature. This also handles Idle.fbx where source and target are the same ID.
-    target_names = {
-        normalized_bone_name(bone.name): bone.name
-        for bone in target_armature.pose.bones
-    }
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
     pose_samples = []
     source_pose_change = 0.0
     previous_signature = None
-    scene = bpy.context.scene
-    previous_frame = scene.frame_current
+
     for frame in frames:
         scene.frame_set(frame)
         bpy.context.view_layer.update()
         frame_pose = {}
         signature = []
-        for source_bone in source_armature.pose.bones:
-            normalized = normalized_bone_name(source_bone.name)
-            target_name = target_lookup.get(normalized)
-            if target_name is None or normalized not in target_names:
+
+        for normalized, source_bone in source_lookup.items():
+            target_bone = target_lookup.get(normalized)
+            target_rest = target_rest_world.get(normalized)
+            if target_bone is None or target_rest is None:
                 continue
-            rotation_mode = source_bone.rotation_mode
-            rotation_value = (
-                tuple(source_bone.rotation_quaternion)
-                if rotation_mode == "QUATERNION"
-                else tuple(source_bone.rotation_axis_angle)
-                if rotation_mode == "AXIS_ANGLE"
-                else tuple(source_bone.rotation_euler)
+
+            source_rest_world = (
+                source_armature.matrix_world @ source_bone.bone.matrix_local
             )
-            values = {
-                "location": tuple(source_bone.location),
-                "rotation_mode": rotation_mode,
-                "rotation": rotation_value,
-                "scale": tuple(source_bone.scale),
-            }
-            frame_pose[target_name] = values
-            signature.extend(values["location"])
-            signature.extend(values["rotation"])
-            signature.extend(values["scale"])
+            source_pose_world = (
+                source_armature.matrix_world @ source_bone.matrix
+            )
+            # Motion relative to the source rest pose, expressed in world basis.
+            source_delta_world = source_pose_world @ source_rest_world.inverted_safe()
+            # Apply the same motion to the target bone's own rest orientation.
+            target_pose_world = source_delta_world @ target_rest
+            target_pose_armature = target_world_inverse @ target_pose_world
+            frame_pose[target_bone.name] = target_pose_armature.copy()
+
+            signature.extend(
+                component
+                for row in source_pose_world
+                for component in row
+            )
+
         if previous_signature is not None:
             source_pose_change = max(
                 source_pose_change,
-                max((abs(a - b) for a, b in zip(signature, previous_signature)), default=0.0),
+                max(
+                    (abs(a - b) for a, b in zip(signature, previous_signature)),
+                    default=0.0,
+                ),
             )
         previous_signature = signature
         pose_samples.append((frame, frame_pose))
@@ -227,40 +264,58 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
         )
 
     target_anim = target_armature.animation_data_create()
-    # Clearing the Action already clears its slot in Blender 4.5.
     target_anim.action = None
     if hasattr(target_anim, "use_nla"):
         target_anim.use_nla = False
 
     copied = bpy.data.actions.new(name=label)
     target_anim.action = copied
-    # Bind an explicit Object slot to the final armature before inserting keys.
-    # This avoids Blender 4.5 creating a detached "Legacy Slot" on first insert.
     target_slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
     target_anim.action_slot = target_slot
 
+    # Parent-first order makes matrix assignment deterministic for children.
+    def bone_depth(pose_bone):
+        depth = 0
+        parent = pose_bone.parent
+        while parent is not None:
+            depth += 1
+            parent = parent.parent
+        return depth
+
+    target_bones_parent_first = sorted(
+        target_armature.pose.bones,
+        key=bone_depth,
+    )
+
     for frame, frame_pose in pose_samples:
         scene.frame_set(frame)
-        for target_name, values in frame_pose.items():
-            target_bone = target_armature.pose.bones.get(target_name)
-            if target_bone is None:
+        for target_bone in target_bones_parent_first:
+            matrix = frame_pose.get(target_bone.name)
+            if matrix is None:
                 continue
-            target_bone.rotation_mode = values["rotation_mode"]
-            target_bone.location = values["location"]
-            target_bone.scale = values["scale"]
-            if values["rotation_mode"] == "QUATERNION":
-                target_bone.rotation_quaternion = values["rotation"]
-                rotation_path = "rotation_quaternion"
-            elif values["rotation_mode"] == "AXIS_ANGLE":
-                target_bone.rotation_axis_angle = values["rotation"]
-                rotation_path = "rotation_axis_angle"
-            else:
-                target_bone.rotation_euler = values["rotation"]
-                rotation_path = "rotation_euler"
+            target_bone.rotation_mode = "QUATERNION"
+            target_bone.matrix = matrix.copy()
 
-            target_bone.keyframe_insert(data_path="location", frame=frame, group=target_name)
-            target_bone.keyframe_insert(data_path=rotation_path, frame=frame, group=target_name)
-            target_bone.keyframe_insert(data_path="scale", frame=frame, group=target_name)
+        bpy.context.view_layer.update()
+
+        for target_bone in target_bones_parent_first:
+            if target_bone.name not in frame_pose:
+                continue
+            target_bone.keyframe_insert(
+                data_path="location",
+                frame=frame,
+                group=target_bone.name,
+            )
+            target_bone.keyframe_insert(
+                data_path="rotation_quaternion",
+                frame=frame,
+                group=target_bone.name,
+            )
+            target_bone.keyframe_insert(
+                data_path="scale",
+                frame=frame,
+                group=target_bone.name,
+            )
 
     copied = target_anim.action
     if copied is None:
@@ -280,7 +335,7 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
         raise RuntimeError(f"Baked Action {label} contains no changing F-curves")
     copied.use_fake_user = True
     log(
-        f"  baked retarget {label}: skeleton overlap={ratio:.0%}, "
+        f"  baked rest-relative retarget {label}: skeleton overlap={ratio:.0%}, "
         f"source dynamic curves={source_dynamic}, target dynamic curves={dynamic_curves}, "
         f"frames={len(frames)}, target slot={target_slot.identifier}"
     )
