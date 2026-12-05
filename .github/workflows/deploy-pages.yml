@@ -149,9 +149,26 @@ jobs:
           sudo apt-get install -y --no-install-recommends xz-utils libxi6 libxrender1 libxxf86vm1 libxkbcommon0 libegl1 libgl1
           BLENDER_VERSION="4.5.17"
           BLENDER_ARCHIVE="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-          curl --fail --location --retry 3 --silent --show-error \
-            "https://download.blender.org/release/Blender4.5/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
-            --output "$BLENDER_ARCHIVE"
+          BLENDER_FILE="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          BLENDER_MIRRORS=(
+            "https://mirror.blender.org/release/Blender4.5/$BLENDER_FILE"
+            "https://mirror.clarkson.edu/blender/release/Blender4.5/$BLENDER_FILE"
+            "https://download.blender.org/release/Blender4.5/$BLENDER_FILE"
+          )
+          downloaded=false
+          for mirror in "${BLENDER_MIRRORS[@]}"; do
+            echo "Trying Blender mirror: $mirror"
+            if curl --fail --location --retry 2 --retry-all-errors --connect-timeout 20 --max-time 900 --silent --show-error \
+              "$mirror" --output "$BLENDER_ARCHIVE" && test -s "$BLENDER_ARCHIVE"; then
+              downloaded=true
+              break
+            fi
+            rm -f "$BLENDER_ARCHIVE"
+          done
+          if [ "$downloaded" != true ]; then
+            echo "Could not download Blender ${BLENDER_VERSION} from any configured mirror." >&2
+            exit 1
+          fi
           tar -xJf "$BLENDER_ARCHIVE" -C "$RUNNER_TEMP"
           BLENDER_BIN="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64/blender"
           "$BLENDER_BIN" --version
