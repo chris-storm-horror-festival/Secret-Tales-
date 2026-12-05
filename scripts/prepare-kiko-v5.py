@@ -741,7 +741,7 @@ def compensate_glb_armature_scale_on_positions(path: Path):
     json_length, json_type = struct.unpack_from("<II", data, 12)
     if json_type != 0x4E4F534A:
         raise RuntimeError("Cannot compensate Kiko GLB: missing JSON chunk")
-    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \\t\\r\\n\\0"))
+    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \t\r\n\0"))
     bin_header = 20 + json_length
     bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
     if bin_type != 0x004E4942:
