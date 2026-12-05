@@ -628,30 +628,35 @@ function makeKiko(): Actor {
     texture: body.getObjectByProperty("isMesh", true) !== undefined,
   });
 
-  // Keep the textured Mixamo GLB only when its deformed vertices occupy the
-  // same upright volume as its skeleton. Otherwise use the opaque Kiko body
-  // rather than spawning an invisible player.
-  if (
-    rigBounds.isEmpty() ||
-    !Number.isFinite(rigHeight) ||
-    !Number.isFinite(meshHeight) ||
-    rigHeight < 1.8 ||
-    meshHeight < rigHeight * 0.55
-  ) {
-    console.warn("[KIKO] GLB skin bounds are invalid; using visible Kiko PS1 body.", {
-      rigHeight,
-      meshHeight,
-    });
-    return makeActor("kiko-proxy", false);
-  }
-
+  // Always render the imported Kiko GLB. The old proxy fallback hid a valid
+  // textured model whenever Three.js measured the deformed skin bounds before
+  // the first animation update; that is why the blocky placeholder appeared.
+  let skinnedMeshCount = 0;
   body.visible = true;
   body.traverse((object) => {
-    const mesh = object as THREE.Mesh;
+    const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isMesh) return;
     mesh.visible = true;
     mesh.frustumCulled = false;
+    if (mesh.isSkinnedMesh) skinnedMeshCount += 1;
   });
+  if (skinnedMeshCount === 0) {
+    throw new Error("Kiko GLB enthält kein sichtbares SkinnedMesh. Das Spiel startet nicht mit dem alten Platzhalter.");
+  }
+  if (
+    rigBounds.isEmpty() ||
+    !Number.isFinite(rigHeight) ||
+    rigHeight < 1.0 ||
+    meshBounds.isEmpty() ||
+    !Number.isFinite(meshHeight) ||
+    meshHeight < 0.2
+  ) {
+    console.warn("[KIKO] Ungewöhnliche Laufzeit-Meshgrenzen; das originale GLB wird trotzdem angezeigt.", {
+      rigHeight,
+      meshHeight,
+      skinnedMeshCount,
+    });
+  }
 
   const root = new THREE.Group();
   root.add(body);
@@ -732,8 +737,6 @@ type Look = {
 
 const SKIN = 0xc49a78;
 const LOOKS: Record<string, Look> = {
-  // Visible Kiko safety body used only when the imported skin fails validation.
-  "kiko-proxy": { skin: 0xc49a78, shirt: 0xd8d2df, pants: 0x151519, hair: 0x211b18, scale: 1.16, beard: true },
   marius: { skin: SKIN, shirt: 0x141414, pants: 0x1a1814, hair: 0x1a120e, scale: 1, beard: true, jacket: true },
   hank: { skin: 0xb08968, shirt: 0x8c3a32, pants: 0x2a2420, hair: 0x1a120c, scale: 1.02, beard: true, cap: true },
   mira: { skin: 0xc9a07e, shirt: 0x16161c, pants: 0x121216, hair: 0x1a120e, scale: 0.86, hood: true },
