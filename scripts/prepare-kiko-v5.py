@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import sys
 from pathlib import Path
 
 import bpy
@@ -189,6 +190,62 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     )
     copied.use_fake_user = True
     return copied
+
+
+def evaluated_rig_signature(armature):
+    bpy.context.view_layer.update()
+    values = []
+    for pose_bone in armature.pose.bones:
+        matrix = pose_bone.matrix
+        values.extend(component for row in matrix for component in row)
+    return values
+
+
+def verify_action_evaluates_on_rig(action, slot, armature, label):
+    """Prove the slotted Action actually animates the final Idle.fbx armature."""
+    animation_data = armature.animation_data_create()
+    previous_action = animation_data.action
+    previous_slot = getattr(animation_data, "action_slot", None)
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
+
+    try:
+        animation_data.action = action
+        if slot is not None and hasattr(animation_data, "action_slot"):
+            animation_data.action_slot = slot
+
+        start = int(round(action.frame_range[0]))
+        end = int(round(action.frame_range[1]))
+        sample_frames = sorted({start, max(start, (start + end) // 2), end})
+        signatures = []
+        for frame in sample_frames:
+            scene.frame_set(frame)
+            signatures.append(evaluated_rig_signature(armature))
+
+        maximum_delta = 0.0
+        for first, second in zip(signatures, signatures[1:]):
+            maximum_delta = max(
+                maximum_delta,
+                max((abs(a - b) for a, b in zip(first, second)), default=0.0),
+            )
+
+        if maximum_delta <= 1e-5:
+            raise RuntimeError(
+                f"Action {label!r} has moving F-curves but does not animate the "
+                f"target rig through its Action Slot ({getattr(slot, 'identifier', None)}); "
+                "refusing to export a static character"
+            )
+
+        log(
+            f"  evaluated rig motion {label}: max pose delta={maximum_delta:.6f}, "
+            f"frames={sample_frames}"
+        )
+    finally:
+        animation_data.action = previous_action
+        if previous_action is not None and previous_slot is not None and hasattr(animation_data, "action_slot"):
+            animation_data.action_slot = previous_slot
+        scene.frame_set(previous_frame)
+        bpy.context.view_layer.update()
 
 
 def connect_texture(material, image):
@@ -686,7 +743,10 @@ def main():
         strip = track.strips.new(label, start, action)
         strip.action = action
         slot = compatible_action_slot(action, base_armature)
-        if slot is not None and hasattr(strip, "action_slot"):
+        if slot is None:
+            raise RuntimeError(f"Animation {label} has no Action Slot compatible with the target armature")
+        verify_action_evaluates_on_rig(action, slot, base_armature, label)
+        if hasattr(strip, "action_slot"):
             strip.action_slot = slot
         strip.blend_type = "REPLACE"
         strip.extrapolation = "NOTHING"
@@ -724,7 +784,7 @@ def main():
         "export_format": "GLB",
         "use_selection": True,
         "export_animations": True,
-        "export_animation_mode": "NLA_TRACKS",
+        "export_animation_mode": "ACTIONS",
         "export_force_sampling": True,
         "export_skins": True,
         "export_materials": "EXPORT",
@@ -774,4 +834,7 @@ if __name__ == "__main__":
         main()
     except Exception as exc:
         log(f"FATAL: {exc}")
-        raise
+        # Blender background mode can report a Python traceback without
+        # reliably propagating a failing process status in all runner builds.
+        # Exit explicitly so GitHub Actions cannot publish a bad/static GLB.
+        sys.exit(1)
