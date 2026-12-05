@@ -512,12 +512,12 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     sound.volume = 0.82;
     sound.load();
 
-    const playBootSound = () => {
+    const playBootSound = (fromUserGesture = false) => {
       if (!alive || activeStage !== "psx-enter" || soundStarted) return;
       // A user gesture must be allowed to retry even while an autoplay
       // rejection is still settling.
-      soundAttempting = false;
-      if (soundAttempting) return;
+      if (soundAttempting && !fromUserGesture) return;
+      if (fromUserGesture) soundAttempting = false;
       soundAttempting = true;
       try {
         sound.currentTime = 0;
@@ -542,7 +542,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
       }
     };
 
-    const unlockDuringBoot = () => playBootSound();
+    const unlockDuringBoot = () => playBootSound(true);
     window.addEventListener("pointerdown", unlockDuringBoot, true);
     window.addEventListener("touchstart", unlockDuringBoot, { capture: true, passive: true });
     window.addEventListener("keydown", unlockDuringBoot, true);
