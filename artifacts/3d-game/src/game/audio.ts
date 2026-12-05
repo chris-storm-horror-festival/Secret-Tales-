@@ -196,7 +196,25 @@ async function startWind(audio: AudioContext) {
   }
 }
 
-export function stepFeet(gait: string, dt: number) {
+export type FootstepSurface = "default" | "grass" | "metal" | "wood" | "carpet" | "blood";
+
+export function classifyFootstepSurface(label: string): FootstepSurface {
+  const value = label.toLowerCase();
+  if (/carpet|teppich|rug/.test(value)) return "carpet";
+  if (/blood|blut|slime/.test(value)) return "blood";
+  if (/grass|gras|lawn|meadow|wiese/.test(value)) return "grass";
+  if (/metal|metall|steel|iron|grate|gitter|rail/.test(value)) return "metal";
+  if (/wood|holz|plank|planke|timber|board/.test(value)) return "wood";
+  // Snow, asphalt, concrete, stone, gravel and unlabelled floors use the
+  // neutral hard-floor samples supplied in the pack.
+  return "default";
+}
+
+export function stepFeet(
+  gait: string,
+  dt: number,
+  getSurface: FootstepSurface | (() => FootstepSurface) = "default",
+) {
   if (gait === "idle" || gait === "shove") {
     stepClock = Math.min(stepClock, 0.12);
     return;
@@ -207,6 +225,29 @@ export function stepFeet(gait: string, dt: number) {
   stepClock += dt;
   if (stepClock < interval) return;
   stepClock = 0;
+
+  const surface = typeof getSurface === "function" ? getSurface() : getSurface;
+  const variant = gait === "run" ? "hard" : "soft";
+  const footstepClip = FOOTSTEP_SOUNDS[surface]?.[variant] ?? FOOTSTEP_SOUNDS.default[variant];
+  const packedFootstep = clipCache.get(footstepClip.url);
+  if (packedFootstep) {
+    const src = audio.createBufferSource();
+    const gain = audio.createGain();
+    src.buffer = packedFootstep;
+    src.playbackRate.value = (gait === "run" ? 1.08 : gait === "sneak" ? 0.84 : 0.96) + Math.random() * 0.05;
+    gain.gain.value = gait === "sneak" ? 0.22 : gait === "run" ? 0.48 : 0.34;
+    src.connect(gain);
+    gain.connect(sfx);
+    src.start(0, footstepClip.offset ?? 0, footstepClip.duration);
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+    };
+    return;
+  }
+
+  // Keep the procedural crunch as a fallback while pack samples preload or
+  // when a browser cannot decode an individual MP3.
   const src = audio.createBufferSource();
   src.buffer = steps[stepPick % steps.length];
   stepPick += 1;
@@ -227,16 +268,21 @@ export function stepFeet(gait: string, dt: number) {
   };
 }
 
-export function unlockAudio() {
+export async function unlockAudio(): Promise<void> {
   try {
     const audio = ensure();
     if (!audio) return;
-    if (audio.state === "suspended") void audio.resume().catch(() => {});
+
+    // Resume synchronously from the user's gesture, then start playback only
+    // after the browser confirms that the AudioContext is actually running.
+    if (audio.state !== "running") await audio.resume();
+    if (audio.state !== "running") return;
+
     startBed();
     void preloadSfx();
-    void startMusic();
+    await startMusic();
   } catch {
-    // Ignore. A blocked AudioContext must not stop the shift.
+    // Autoplay may still be blocked. A later real user gesture can retry.
   }
 }
 
@@ -438,6 +484,7 @@ export function playDread() {
 
 const CLIPS = {
   menuOpen: gameAsset("/audio/sfx/menu-open.wav"),
+  startGame: gameAsset("/audio/sfx/menu-open.wav"),
   menuClose: gameAsset("/audio/sfx/menu-close.wav"),
   menuClick: gameAsset("/audio/sfx/menu-click.wav"),
   pickup: gameAsset("/audio/sfx/pickup.wav"),
@@ -454,6 +501,106 @@ const CLIPS = {
 } as const;
 
 export type ClipName = keyof typeof CLIPS;
+
+const packAsset = (name: string) => gameAsset(`/audio/soundpack/SH-Sound/${name}`);
+
+type PackedAudioClip = {
+  url: string;
+  offset?: number;
+  duration?: number;
+};
+
+const packClip = (name: string, offset: number, duration: number): PackedAudioClip => ({
+  url: packAsset(name),
+  offset,
+  duration,
+});
+
+// Pack clips are trimmed to their audible part. Many source MP3s contain
+// several hundred milliseconds of leading/trailing silence.
+const PACK_CLIPS: Partial<Record<ClipName, PackedAudioClip[]>> = {
+  menuClick: [
+    packClip("SH Menu Blip 01.mp3", 0.22, 0.13),
+    packClip("SH Menu Blip 02.mp3", 0.29, 0.34),
+    packClip("SH Menu Blip 03.mp3", 0.27, 0.13),
+    packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
+    packClip("SH Menu Blip 05.mp3", 0.12, 0.14),
+  ],
+  startGame: [packClip("SH Start Game.mp3", 0.13, 2.7)],
+  menuClose: [
+    packClip("SH Map Open Close.mp3", 0.33, 0.56),
+    packClip("SH Menu Blip 04.mp3", 0.05, 0.43),
+  ],
+  phone: [
+    packClip("SH Phone Pick Up.mp3", 0.07, 2.65),
+    packClip("SH Phone.mp3", 0.36, 2.67),
+  ],
+  door: [
+    packClip("SH Door Open 01.mp3", 0.12, 1.16),
+    packClip("SH Door Open 02.mp3", 0.08, 0.48),
+    packClip("SH Door Open 03.mp3", 0.30, 1.2),
+    packClip("SH Door Open 05.mp3", 0.18, 0.87),
+  ],
+  slam: [
+    packClip("SH Door Close 01.mp3", 0.10, 0.72),
+    packClip("SH Door Close 03.mp3", 0.05, 0.65),
+    packClip("SH Door Close 05.mp3", 0.05, 0.74),
+  ],
+  key: [
+    packClip("SH Door Unlock 01.mp3", 0.11, 0.37),
+    packClip("SH Used Key 01.mp3", 0.22, 0.38),
+    packClip("SH Used Key 02.mp3", 0.04, 0.66),
+    packClip("SH Used Key 03.mp3", 0.30, 0.56),
+  ],
+  wrong: [
+    { url: packAsset("SH Door Locked.mp3") },
+    { url: packAsset("SH Door Jammed.mp3") },
+  ],
+  solved: [
+    { url: packAsset("SH Door Unlock 02.mp3") },
+    { url: packAsset("SH Insert Medallion Into Clocktower.mp3") },
+  ],
+  impact: [
+    { url: packAsset("SH Harry Run Into Wall.mp3") },
+    { url: packAsset("SH Crash 01.mp3") },
+    { url: packAsset("SH Crash 02.mp3") },
+  ],
+  blood: [
+    { url: packAsset("SH Harry Grunt.mp3") },
+    { url: packAsset("SH Harry Fall Down.mp3") },
+  ],
+  blood2: [
+    { url: packAsset("SH Harry Grunt.mp3") },
+    { url: packAsset("SH Acid On the Hand.mp3") },
+  ],
+};
+
+const FOOTSTEP_SOUNDS: Record<FootstepSurface, { soft: PackedAudioClip; hard: PackedAudioClip }> = {
+  default: {
+    soft: packClip("SH Footstep Soft.mp3", 0.10, 0.23),
+    hard: packClip("SH Footstep Hard.mp3", 0.09, 0.20),
+  },
+  grass: {
+    soft: packClip("SH Footstep Grass Soft.mp3", 0.20, 0.20),
+    hard: packClip("SH Footstep Grass Hard.mp3", 0.23, 0.31),
+  },
+  metal: {
+    soft: packClip("SH Footstep Metal Soft.mp3", 0.21, 0.34),
+    hard: packClip("SH Footstep Metal Hard.mp3", 0.17, 0.40),
+  },
+  wood: {
+    soft: packClip("SH Footstep Wood Soft.mp3", 0.13, 0.36),
+    hard: packClip("SH Footstep Wood Hard.mp3", 0.10, 0.42),
+  },
+  carpet: {
+    soft: packClip("SH Footstep Carpet Soft.mp3", 0.31, 0.21),
+    hard: packClip("SH Footstep Carpet Hard.mp3", 0.16, 0.30),
+  },
+  blood: {
+    soft: packClip("SH Footstep Blood Soft.mp3", 0.27, 0.25),
+    hard: packClip("SH Footstep Blood Hard.mp3", 0.11, 0.46),
+  },
+};
 
 const MENU: Partial<Record<ClipName, { offset: number; dur: number; gain: number }>> = {
   menuClick: { offset: 0.22, dur: 0.52, gain: 2.35 },
@@ -532,14 +679,17 @@ export function playClip(name: ClipName, peak = 0.72) {
   const audio = ensure();
   if (!audio || !sfx || muted) return;
   if (audio.state === "suspended") void audio.resume().catch(() => {});
-  const url = CLIPS[name];
+  const choices = PACK_CLIPS[name];
+  const packedChoice = choices?.[Math.floor(Math.random() * choices.length)];
+  const url = packedChoice?.url ?? CLIPS[name];
+  const fallbackUrl = CLIPS[name];
   const now = audio.currentTime;
   const play = (buf: AudioBuffer) => {
     if (!sfx || muted) return;
     const src = audio.createBufferSource();
     src.buffer = buf;
     const gain = audio.createGain();
-    const spec = MENU[name];
+    const spec = packedChoice ? undefined : MENU[name];
     const usable = Boolean(spec && buf.duration > spec.offset + 0.2);
     const loud = usable && spec ? spec.gain : spec ? 1.15 : peak;
     gain.gain.setValueAtTime(loud, now);
@@ -549,12 +699,18 @@ export function playClip(name: ClipName, peak = 0.72) {
     }
     src.connect(gain);
     gain.connect(sfx);
-    if (usable && menuVoice) {
+    const menuSound = name === "menuClick" || name === "menuOpen" || name === "menuClose";
+    if (menuSound && menuVoice) {
       try { menuVoice.stop(); } catch { /* already stopped */ }
     }
-    if (usable && spec) src.start(now, spec.offset, spec.dur);
-    else src.start(now);
-    if (usable) menuVoice = src;
+    if (packedChoice?.duration !== undefined) {
+      src.start(now, packedChoice.offset ?? 0, packedChoice.duration);
+    } else if (usable && spec) {
+      src.start(now, spec.offset, spec.dur);
+    } else {
+      src.start(now);
+    }
+    if (menuSound) menuVoice = src;
     src.onended = () => {
       if (menuVoice === src) menuVoice = null;
       src.disconnect();
@@ -567,7 +723,17 @@ export function playClip(name: ClipName, peak = 0.72) {
     return;
   }
   play(uiClick(audio));
-  void loadClip(audio, url);
+  void loadClip(audio, url).then((buf) => {
+    if (buf) {
+      play(buf);
+      return;
+    }
+    if (url !== fallbackUrl) {
+      void loadClip(audio, fallbackUrl).then((fallback) => {
+        if (fallback) play(fallback);
+      });
+    }
+  });
 }
 
 let menuVoice: AudioBufferSourceNode | null = null;
@@ -590,7 +756,11 @@ let clickBuf: AudioBuffer | null = null;
 export function preloadSfx() {
   const audio = ensure();
   if (!audio) return;
-  for (const url of Object.values(CLIPS)) void loadClip(audio, url);
+  const packClips = Object.values(PACK_CLIPS).flat().map((clip) => clip.url);
+  const footsteps = Object.values(FOOTSTEP_SOUNDS).flatMap((surface) => [surface.soft.url, surface.hard.url]);
+  for (const url of new Set([...Object.values(CLIPS), ...packClips, ...footsteps])) {
+    void loadClip(audio, url);
+  }
 }
 
 async function loadClip(audio: AudioContext, url: string) {
@@ -646,6 +816,7 @@ let musicBoss = false;
 let musicReady = false;
 let musicGen = 0;
 const musicCache = new Map<string, AudioBuffer>();
+let musicStartTask: Promise<void> | null = null;
 
 async function loadTrack(audio: AudioContext, url: string): Promise<AudioBuffer | null> {
   const hit = musicCache.get(url);
@@ -678,6 +849,9 @@ async function playTrack(url: string, loop: boolean, gen: number) {
     musicGain.connect(master);
   }
   const buf = await loadTrack(audio, url);
+  // Intro preloading is allowed while autoplay is locked, but do not schedule
+  // a source until the first gesture has successfully resumed the context.
+  if (audio.state !== "running") return;
   if (gen !== musicGen || !buf || muted || stingHold || loop !== musicBoss) return;
   stopMusic();
   const src = audio.createBufferSource();
@@ -706,12 +880,21 @@ export async function startMusic() {
   musicReady = true;
   musicBoss = false;
   if (musicSrc) return;
+  // Make startMusic idempotent. The intro, first user gesture and engine boot
+  // can all request music in quick succession; they must share one track load.
+  if (musicStartTask) return musicStartTask;
+
   const gen = ++musicGen;
-  await nextRandom(gen);
-  if (!musicSrc && !musicBoss) {
-    musicReady = false;
-    await nextRandom();
-  }
+  musicStartTask = (async () => {
+    await nextRandom(gen);
+    if (!musicSrc && !musicBoss && !muted && !stingHold) {
+      // Retry once if the selected asset could not be decoded or fetched.
+      await nextRandom(++musicGen);
+    }
+  })().finally(() => {
+    musicStartTask = null;
+  });
+  return musicStartTask;
 }
 
 export function bossOn() {

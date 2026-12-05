@@ -29,11 +29,118 @@ function footprint(box: THREE.Box3, inset: number): Block | null {
 }
 
 /**
+ * Rasterize a rotated mesh footprint into small world-aligned collision cells.
+ * A world-space AABB is not suitable for a rotated car: it can cover the
+ * parking space beside the vehicle and trap the player at the authored spawn.
+ */
+function orientedFootprint(mesh: THREE.Mesh, cell = 0.45): Block[] {
+  const geometry = mesh.geometry;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  if (!bounds || bounds.isEmpty()) return [];
+
+  const localMin = [bounds.min.x, bounds.min.y, bounds.min.z];
+  const localMax = [bounds.max.x, bounds.max.y, bounds.max.z];
+  const localCenter = localMin.map((value, index) => (value + localMax[index]) * 0.5);
+  const worldAxes = [0, 1, 2].map((axis) =>
+    new THREE.Vector3().setFromMatrixColumn(mesh.matrixWorld, axis).normalize(),
+  );
+  let verticalAxis = 0;
+  for (let axis = 1; axis < 3; axis++) {
+    if (Math.abs(worldAxes[axis].y) > Math.abs(worldAxes[verticalAxis].y)) {
+      verticalAxis = axis;
+    }
+  }
+  const horizontalAxes = [0, 1, 2].filter((axis) => axis !== verticalAxis);
+  const [axisA, axisB] = horizontalAxes;
+
+  const corner = (a: number, b: number) => {
+    const local = [...localCenter];
+    local[axisA] = a;
+    local[axisB] = b;
+    return new THREE.Vector3(local[0], local[1], local[2]).applyMatrix4(mesh.matrixWorld);
+  };
+  const corners = [
+    corner(localMin[axisA], localMin[axisB]),
+    corner(localMax[axisA], localMin[axisB]),
+    corner(localMax[axisA], localMax[axisB]),
+    corner(localMin[axisA], localMax[axisB]),
+  ].map((point) => ({ x: point.x, z: point.z }));
+
+  const minX = Math.min(...corners.map((point) => point.x));
+  const maxX = Math.max(...corners.map((point) => point.x));
+  const minZ = Math.min(...corners.map((point) => point.z));
+  const maxZ = Math.max(...corners.map((point) => point.z));
+  const minCellX = Math.floor(minX / cell);
+  const maxCellX = Math.floor(maxX / cell);
+  const minCellZ = Math.floor(minZ / cell);
+  const maxCellZ = Math.floor(maxZ / cell);
+  if ((maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1) > 40000) return [];
+
+  const inside = (x: number, z: number) => {
+    let hit = false;
+    for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
+      const a = corners[i];
+      const b = corners[j];
+      if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) {
+        hit = !hit;
+      }
+    }
+    return hit;
+  };
+
+  const cells: Block[] = [];
+  for (let iz = minCellZ; iz <= maxCellZ; iz++) {
+    for (let ix = minCellX; ix <= maxCellX; ix++) {
+      if (!inside((ix + 0.5) * cell, (iz + 0.5) * cell)) continue;
+      cells.push({ x: ix * cell, z: iz * cell, w: cell, d: cell });
+    }
+  }
+  return cells;
+}
+
+/**
  * Build collision from the actual vertical surfaces of an authored Blender mesh.
  * This avoids oversized invisible AABB walls across streets and doorways.
  * The rendered mesh stays in the scene; these cells only describe where its
  * visible lower wall geometry physically blocks the player.
  */
+function hasWalkableTop(mesh: THREE.Mesh): boolean {
+  const geometry = mesh.geometry;
+  const position = geometry.getAttribute("position");
+  if (!position || position.count < 3) return false;
+  mesh.updateWorldMatrix(true, false);
+  const bounds = new THREE.Box3().setFromObject(mesh);
+  const size = bounds.getSize(new THREE.Vector3());
+  if (bounds.isEmpty() || size.y > 3.5 || size.x < 1.1 || size.z < 1.1) return false;
+  const index = geometry.getIndex();
+  const triangleCount = index ? Math.floor(index.count / 3) : Math.floor(position.count / 3);
+  const stride = Math.max(1, Math.ceil(triangleCount / 6000));
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let triangle = 0; triangle < triangleCount; triangle += stride) {
+    const ia = index ? index.getX(triangle * 3) : triangle * 3;
+    const ib = index ? index.getX(triangle * 3 + 1) : triangle * 3 + 1;
+    const ic = index ? index.getX(triangle * 3 + 2) : triangle * 3 + 2;
+    a.set(position.getX(ia), position.getY(ia), position.getZ(ia)).applyMatrix4(mesh.matrixWorld);
+    b.set(position.getX(ib), position.getY(ib), position.getZ(ib)).applyMatrix4(mesh.matrixWorld);
+    c.set(position.getX(ic), position.getY(ic), position.getZ(ic)).applyMatrix4(mesh.matrixWorld);
+    const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    const centerY = (a.y + b.y + c.y) / 3;
+    // Some Blender/GLB exports contain reversed winding on otherwise valid
+    // floor and road faces. Their visual surface is still walkable, so test
+    // the absolute vertical component instead of requiring an upward normal.
+    // Floors, paved areas and ramps are generally near the bottom of their
+    // mesh bounds. Ignore roofs and elevated decorative ledges.
+    if (Math.abs(normal.dot(up)) >= 0.48 && centerY <= bounds.min.y + Math.min(1.8, size.y * 0.55 + 0.12)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function wallCollision(mesh: THREE.Mesh): Block[] {
   const geometry = mesh.geometry;
   const position = geometry.getAttribute("position");
@@ -121,7 +228,13 @@ function stabilizeSurfaceMaterial(mesh: THREE.Mesh, priority: "road" | "ground",
   mesh.material = Array.isArray(mesh.material) ? biased : biased[0];
 }
 
-export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
+export type MapPreparationOptions = {
+  spawn?: { x: number; y?: number; z: number; yaw: number };
+  characterHeight?: number;
+  includeWalkableBounds?: boolean;
+};
+
+export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparationOptions = {}): MapPack {
   // Preserve the GLB's authored world transforms exactly. Only material and collision setup follows. 
   root.updateWorldMatrix(true, true);
 
@@ -160,7 +273,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       const childSize = childBox.getSize(new THREE.Vector3());
       if (childSize.y <= 1.1) return;
       const structuralChild =
-        /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
+        /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel|planke|railing|rail|barrier/i.test(label);
       if (structuralChild) {
         childMesh.visible = true;
         const exactWalls = wallCollision(childMesh);
@@ -179,6 +292,18 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
 
   const walkables: THREE.Object3D[] = [];
   const roadSurfaces: THREE.Object3D[] = [];
+  const registerWalkable = (mesh: THREE.Mesh) => {
+    if (walkables.includes(mesh)) return;
+    // Three.js raycasts only hit front faces by default. Imported road/floor
+    // meshes may have reversed triangle winding, so collision queries must
+    // see both sides even when the visible material is otherwise one-sided.
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      material.side = THREE.DoubleSide;
+      material.needsUpdate = true;
+    }
+    walkables.push(mesh);
+  };
   let roadSurfaceOrder = 0;
   let groundSurfaceOrder = 0;
   const occluders: THREE.Object3D[] = [];
@@ -282,7 +407,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       if (!roadSurfaces.includes(mesh)) roadSurfaces.push(mesh);
       // Road meshes are always valid ground, even when their Blender object
       // name does not match the broader walkable-surface classifier.
-      if (!walkables.includes(mesh)) walkables.push(mesh);
+      registerWalkable(mesh);
     }
     const isNamedStair =
       /stair|step|treppe|stufe|ramp|anhöhe|anhohe|podest/i.test(objectLabel);
@@ -310,18 +435,29 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
       size.x <= 40 &&
       size.z <= 40 &&
       Math.max(size.x, size.z) >= size.y * 2;
+    // In addition to explicitly named roads, register real upward-facing
+    // floor/paving/ramp geometry even when the Blender object has a generic name.
+    // This prevents Kiko from falling through patios, courtyards and building floors.
+    const isGeometricFloor =
+      !WATER_SURFACE.test(objectLabel) &&
+      !DECOR.test(objectLabel) &&
+      !BUILDINGS.test(objectLabel) &&
+      !HARD_PROP.test(objectLabel) &&
+      hasWalkableTop(mesh);
     const isWalkableCandidate =
-      isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate;
-    if (isWalkableCandidate && !walkables.includes(mesh)) walkables.push(mesh);
+      isNamedStair || isAuthoredWalkable || isSmallWalkable || isFlatWalkable || isBroadStairCandidate || isGeometricFloor;
+    if (isWalkableCandidate) registerWalkable(mesh);
     if (/plane/i.test(objectLabel) && Math.max(size.x, size.z) > 800) {
-      if (!walkables.includes(mesh)) walkables.push(mesh);
+      registerWalkable(mesh);
+      // The Epilog's giant authored base plane defines the true playable bounds.
+      if (options.includeWalkableBounds) mapBounds.union(box);
       areas.tank.push(mesh);
       return;
     }
 
     mapBounds.union(box);
     if (GROUND.test(objectLabel)) {
-      if (WALKABLE_SURFACE.test(objectLabel) && !walkables.includes(mesh)) walkables.push(mesh);
+      if (WALKABLE_SURFACE.test(objectLabel)) registerWalkable(mesh);
       if (/straße|strasse|road|asphalt|fahrbahn/i.test(objectLabel) && size.x < 700 && size.z < 700) {
         const road = footprint(box, 0);
         if (road) streets.push(road);
@@ -350,7 +486,7 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     // wall triangles instead of filling the entire object AABB with an invisible
     // rectangle. This preserves doorways, alleys and the visible wall outline.
     const structuralCollider =
-      /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel/i.test(label);
+      /haus|house|building|wall|wand|mauer|burg|castle|fence|zaun|gate|tunnel|planke|railing|rail|barrier/i.test(label);
     if (
       !groupedCollisionMeshes.has(mesh) &&
       (isBuilding || isHardProp || collisionShape) &&
@@ -382,7 +518,8 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     root.getObjectByName("Auto (Kollision)") ??
     root.getObjectByName("Auto") ??
     root.getObjectByName("Car") ??
-    root.getObjectByName("Fahrzeug");
+    root.getObjectByName("Fahrzeug") ??
+    null;
   if (!carObject) {
     root.traverse((object) => {
       if (
@@ -398,13 +535,29 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     const carBounds = new THREE.Box3().setFromObject(carObject);
     const carSize = carBounds.getSize(new THREE.Vector3());
     if (!carBounds.isEmpty() && carSize.y > 0.6 && carSize.x > 1.1 && carSize.z > 1.1) {
-      const carBlock = footprint(carBounds, 0.08);
-      if (carBlock) blocks.push(carBlock);
+      const carMesh = carObject as THREE.Mesh;
+      if (carMesh.isMesh && carMesh.geometry) {
+        // Preserve the actual rotated vehicle footprint; its world AABB covers
+        // too much of the parking area and intersects Kiko's side spawn point.
+        blocks.push(...orientedFootprint(carMesh));
+      } else {
+        const carBlock = footprint(carBounds, 0.08);
+        if (carBlock) blocks.push(carBlock);
+      }
     }
   }
 
   if (mapBounds.isEmpty()) {
     throw new Error("Die Katzenelnbogen-Karte enthält keine begehbare Welt.");
+  }
+
+  if (options.spawn) {
+    spawn.set(options.spawn.x, options.spawn.y ?? 0, options.spawn.z);
+    spawnRotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), options.spawn.yaw);
+    foundSpawn = true;
+  }
+  if (Number.isFinite(options.characterHeight) && options.characterHeight! >= 1.8 && options.characterHeight! <= 3.0) {
+    characterHeight = options.characterHeight!;
   }
 
   const spawnDirection = new THREE.Vector3(0, 0, 1).applyQuaternion(spawnRotation);
@@ -445,4 +598,49 @@ export function prepareKatzenelnbogen(root: THREE.Group): MapPack {
     },
     roof: null,
   };
+}
+
+/** Prepare the uploaded Epilog test map with Kiko starting on the parking area. */
+export function prepareEpilog(root: THREE.Group): MapPack {
+  root.updateWorldMatrix(true, true);
+
+  // The Epilog must remain playable even when the imported vehicle node is
+  // unnamed or renamed by a GLB exporter. Kiko starts on the parking surface,
+  // so loading never depends on finding the test car.
+  const parkingFallback = new THREE.Vector3(174.6, 0.12, 156.98);
+  const parkingCandidates: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    const label = `${object.name} ${mesh.geometry?.name ?? ""}`.toLowerCase();
+    if (/parkplatz|park.?platz|parklatz|schotter.*park|park.*schotter/i.test(label)) {
+      parkingCandidates.push(object);
+    }
+  });
+  const parking = parkingCandidates[0] ?? null;
+
+  const spawnPosition = parkingFallback.clone();
+  if (parking) {
+    parking.updateWorldMatrix(true, true);
+    const parkingBounds = new THREE.Box3().setFromObject(parking);
+    if (!parkingBounds.isEmpty()) {
+      const center = parkingBounds.getCenter(new THREE.Vector3());
+      spawnPosition.set(center.x, Math.max(0.08, parkingBounds.min.y), center.z);
+    }
+  }
+
+  const spawn = {
+    x: spawnPosition.x,
+    y: spawnPosition.y,
+    z: spawnPosition.z,
+    // Face into the parking area; movement and camera can be adjusted in-game.
+    yaw: 0,
+  };
+
+  const pack = prepareKatzenelnbogen(root, {
+    spawn,
+    characterHeight: 2.2,
+    includeWalkableBounds: true,
+  });
+  pack.anchors.car.set(spawn.x, 0, spawn.z);
+  return pack;
 }

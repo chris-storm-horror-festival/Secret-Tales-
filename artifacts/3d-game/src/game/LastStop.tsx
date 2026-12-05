@@ -4,10 +4,16 @@ import { euro } from "@/game/data";
 import { MENU_POSTER } from "@/game/menuPoster";
 import { gameAsset } from "@/game/assets";
 import { startMusic, unlockAudio, playClip, preloadSfx, setMusicLevel, setSfxLevel, musicLevelNow, sfxLevelNow, setMuted, isMuted, playBootTone, followPadAudio, playTitleSting, preloadTitleSting, endTitleSting } from "@/game/audio";
-import type { NightEngine, Snapshot } from "@/game/ps1/engine";
-import { GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, type GfxLevel, type DrawLevel } from "@/game/ps1/engine";
+import { NightEngine as Engine, GFX_LABEL, gfxLevel, storeGfx, DRAW_LABEL, drawLevel, storeDraw, MIST_LABEL, mistLevel, storeMist, type GfxLevel, type DrawLevel, type MistLevel, type Snapshot, type Difficulty, type NightEngine } from "@/game/ps1/engine";
+import { prepareEpilog, prepareKatzenelnbogen } from "@/game/ps1/katzenelnbogen";
+import { prepareMap } from "@/game/ps1/mapload";
+import { installKikoCharacter } from "@/game/ps1/actors";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { Shelf } from "@/game/Shelf";
-import MapSelection, { type MapId } from "@/components/MapSelection";
+import DifficultySelection from "@/components/MapSelection";
+import ChapterSelection from "@/components/ChapterSelection";
+import type { MapId } from "@/components/MapSelection";
 
 const EMPTY: Snapshot = {
   phase: "title",
@@ -80,6 +86,7 @@ function TitleMenu({
   const [quiet, setQuiet] = useState(isMuted);
   const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
   const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const [mist, setMist] = useState<MistLevel>(mistLevel);
   const menu = ["New Game", "Load", "Credits", "Options", "Exit"];
 
   const changeMusic = (value: number) => {
@@ -108,6 +115,14 @@ function TitleMenu({
       return next;
     });
   };
+  const cycleMist = (dir: 1 | -1) => {
+    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
+    setMist((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeMist(next);
+      return next;
+    });
+  };
   const closePanel = () => {
     playClip("menuClose", 0.5);
     setPanel("main");
@@ -118,7 +133,7 @@ function TitleMenu({
     playClip("menuClick", 0.55);
     setIndex(item);
     if (item === 0) {
-      playClip("menuOpen", 0.5);
+      playClip("startGame", 0.5);
       onNewGame();
     } else if (item === 1) setPanel("load");
     else if (item === 2) setPanel("credits");
@@ -235,7 +250,8 @@ function TitleMenu({
           else if (index === 1) changeEffects(effects + step);
           else if (index === 2) cycleGfx(right ? 1 : -1);
           else if (index === 3) cycleDraw(right ? 1 : -1);
-          else if (index === 4) {
+          else if (index === 4) cycleMist(right ? 1 : -1);
+          else if (index === 5) {
             const next = !quiet;
             setQuiet(next);
             setMuted(next);
@@ -243,15 +259,18 @@ function TitleMenu({
           return;
         }
         if (up || down) {
-          const count = panel === "options" ? 6 : 1;
+          const count = panel === "options" ? 7 : 1;
           setIndex((value) => (value + (down ? 1 : count - 1)) % count);
           playClip("menuClick", 0.35);
           return;
         }
-        if (ok && panel === "options" && index === 4) {
+        if (ok && panel === "options" && index === 5) {
           const next = !quiet;
           setQuiet(next);
           setMuted(next);
+        } else if (ok && panel === "options" && index === 6) {
+          if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {});
+          else void document.exitFullscreen?.().catch(() => {});
         }
         return;
       }
@@ -292,7 +311,7 @@ function TitleMenu({
   return (
     <section className="ps1-menu-screen absolute inset-0 z-50 overflow-hidden bg-[#050505] text-[#d8c8b7]">
       <img
-        src={gameAsset("/images/background-secret-tales.webp?v=2")}
+        src={gameAsset("/images/title-menu.webp?v=3")}
         alt=""
         aria-hidden="true"
         className="ps1-menu-background"
@@ -300,7 +319,7 @@ function TitleMenu({
       <div className="ps1-menu-vignette pointer-events-none absolute inset-0" />
       {panel === "main" ? (
         <>
-          <nav className="absolute left-1/2 top-[31%] z-10 flex w-[min(92vw,460px)] -translate-x-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
+          <nav className="absolute left-1/2 top-1/2 z-10 flex w-[min(92%,380px)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 text-center" aria-label="Main menu">
             {menu.map(menuButton)}
           </nav>
           <p className="ps1-hud-text absolute bottom-[max(18px,env(safe-area-inset-bottom))] left-0 right-0 z-10 text-center font-serif text-[10px] tracking-[0.1em] text-[#dac5b2]/65">
@@ -316,13 +335,14 @@ function TitleMenu({
           <input aria-label="Lautstärke der Soundeffekte" className="ps1-range mb-4 w-full" type="range" min="0" max="100" step="1" value={Math.round(effects * 100)} onChange={(event) => changeEffects(Number(event.currentTarget.value) / 100)} />
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Grafik</span><button type="button" onClick={() => cycleGfx(1)} className="ps1-option-value">{GFX_LABEL[gfx]}</button></div>
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Sichtweite</span><button type="button" onClick={() => cycleDraw(1)} className="ps1-option-value">{DRAW_LABEL[draw]}</button></div>
+          <div className="ps1-option-row my-3 flex items-center justify-between"><span>Nebelschwaden</span><button type="button" onClick={() => cycleMist(1)} className="ps1-option-value">{MIST_LABEL[mist]}</button></div>
           <div className="ps1-option-row my-3 flex items-center justify-between"><span>Ton</span><button type="button" onClick={() => { const next = !quiet; setQuiet(next); setMuted(next); if (!next) unlockAudio(); }} className="ps1-option-value">{quiet ? "AUS" : "AN"}</button></div>
           <button type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {}); else void document.exitFullscreen?.().catch(() => {}); }} className="ps1-panel-button mt-3 px-4 py-2 text-[11px]">Vollbild umschalten</button>
           <p className="mt-4 text-[10px] tracking-normal text-[#a99482]">Lautstärke und Einstellungen werden lokal gespeichert.</p>
         </div>
       )) : null}
       {panel === "load" ? panelShell("Load Game", (
-        <p className="text-sm leading-relaxed text-[#c7b5a4]">No game save is connected yet. Start a new game to enter Bergheim or Katzenelnbogen.</p>
+        <p className="text-sm leading-relaxed text-[#c7b5a4]">No game save is connected yet. Start a new game and choose the Epilog test map or Chapter 1: Katzenelnbogen.</p>
       )) : null}
       {panel === "credits" ? panelShell("Credits", (
         <div className="space-y-2 text-sm leading-relaxed text-[#c7b5a4]">
@@ -353,6 +373,7 @@ function PauseMenu({
   const [index, setIndex] = useState(0);
   const [gfx, setGfx] = useState<GfxLevel>(gfxLevel);
   const [draw, setDraw] = useState<DrawLevel>(drawLevel);
+  const [mist, setMist] = useState<MistLevel>(mistLevel);
   const items = [
     { label: "WEITER", run: onResume },
     { label: "NEU STARTEN", run: onRestart },
@@ -374,6 +395,14 @@ function PauseMenu({
       return next;
     });
   };
+  const cycleMist = (dir: 1 | -1) => {
+    const order: MistLevel[] = ["low", "normal", "high", "ultra"];
+    setMist((current) => {
+      const next = order[(order.indexOf(current) + dir + order.length) % order.length];
+      storeMist(next);
+      return next;
+    });
+  };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
@@ -387,13 +416,14 @@ function PauseMenu({
       unlockAudio();
       if (up || down) {
         playClip("menuClick", 0.5);
-        setIndex((current) => (current + (down ? 1 : 5 - 1)) % 5);
+        setIndex((current) => (current + (down ? 1 : 6 - 1)) % 6);
         return;
       }
-      if ((index === 3 || index === 4) && (left || right || ok)) {
+      if ((index === 3 || index === 4 || index === 5) && (left || right || ok)) {
         playClip("menuClick", 0.4);
         if (index === 3) cycleGfx(left ? -1 : 1);
-        else cycleDraw(left ? -1 : 1);
+        else if (index === 4) cycleDraw(left ? -1 : 1);
+        else cycleMist(left ? -1 : 1);
         return;
       }
       if (ok) items[index]?.run();
@@ -444,6 +474,18 @@ function PauseMenu({
           {index === 4 ? "► " : ""}
           RENDER {DRAW_LABEL[draw]} {draw === "low" ? "20M" : draw === "mid" ? "30M" : "42M"}
         </button>
+        <button
+          type="button"
+          onMouseEnter={() => setIndex(5)}
+          onClick={() => {
+            setIndex(5);
+            cycleMist(1);
+          }}
+          className={`font-display text-xs font-bold tracking-[0.28em] ${index === 5 ? "text-[#f0d2a0]" : "text-[#efe6d6]"}`}
+        >
+          {index === 5 ? "► " : ""}
+          NEBEL {MIST_LABEL[mist]}
+        </button>
         <p className="font-display text-[10px] tracking-[0.2em] text-[#b7aa96]">{padOn ? "XBOX AKTIV · STICK · A · B" : "W S · ENTER · ESC"}</p>
       </div>
     </div>
@@ -458,28 +500,41 @@ function BootScreen({
   onIntroEnd,
   onPress,
 }: {
-  gate: "shelf" | "select" | "intro" | "press" | "load" | "menu";
+  gate: "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
   progress: number;
   label: string;
   error: string | null;
   onIntroEnd: () => void;
   onPress: () => void;
 }) {
-  const [frame, setFrame] = useState<"black" | "mark" | "gap" | "title">("black");
+  const [frame, setFrame] = useState<"white" | "loading" | "title">("white");
+  const loadingQuotes = [
+    {
+      text: "„Ziehet an die ganze Waffenrüstung Gottes, damit ihr zu bestehen vermöget wider die Listen des Teufels. Denn unser Kampf ist nicht wider Fleisch und Blut, sondern wider die Fürstentümer, wider die Gewalten, wider die Weltbeherrscher dieser Finsternis, wider die geistlichen Mächte der Bosheit in den himmlischen Örtern. Deshalb nehmet die ganze Waffenrüstung Gottes, auf daß ihr an dem bösen Tage zu widerstehen und, nachdem ihr alles ausgerichtet habt, zu stehen vermöget.“",
+      ref: "Epheser 6,11–13",
+    },
+    {
+      text: "„Und es entstand ein Kampf in dem Himmel: Michael und seine Engel kämpften mit dem Drachen. Und der Drache kämpfte und seine Engel; und sie siegten nicht ob, auch wurde ihre Stätte nicht mehr gefunden in dem Himmel. Und es wurde geworfen der große Drache, die alte Schlange, welcher Teufel und Satan genannt wird, der den ganzen Erdkreis verführt, auf die Erde.“",
+      ref: "Offenbarung 12,7–9",
+    },
+    {
+      text: "„Seid nüchtern, wachet; euer Widersacher, der Teufel, geht umher wie ein brüllender Löwe und sucht, wen er verschlinge. Dem widerstehet standhaft im Glauben, da ihr wisset, daß dieselben Leiden sich an eurer Brüderschaft in der Welt vollziehen. Der Gott aller Gnade aber, der euch berufen hat zu seiner ewigen Herrlichkeit in Christo Jesu, er selbst wird euch, nachdem ihr eine kleine Zeit gelitten, vollkommen machen, befestigen, stärken, gründen.“",
+      ref: "1. Petrus 5,8–10",
+    },
+    {
+      text: "„Wer im Schirm des Höchsten sitzt, wird bleiben im Schatten des Allmächtigen. Ich sage von Jehova: Meine Zuflucht und meine Burg; mein Gott, auf ihn will ich vertrauen. Denn er wird dich erretten von der Schlinge des Vogelstellers, von der verderblichen Pest. Mit seinen Fittichen wird er dich decken, und du wirst Zuflucht finden unter seinen Flügeln; Schild und Tartsche ist seine Wahrheit.“",
+      ref: "Psalm 91,1–4",
+    },
+  ];
+  const quote = loadingQuotes[Math.min(loadingQuotes.length - 1, Math.floor(progress / 26))];
 
   useEffect(() => {
     if (gate !== "intro") return;
+    setFrame("white");
     const timers = [
-      window.setTimeout(() => {
-        setFrame("mark");
-        playBootTone("mark");
-      }, 1100),
-      window.setTimeout(() => setFrame("gap"), 6400),
-      window.setTimeout(() => {
-        setFrame("title");
-        playBootTone("title");
-      }, 7200),
-      window.setTimeout(onIntroEnd, 11800),
+      window.setTimeout(() => setFrame("loading"), 2500),
+      window.setTimeout(() => setFrame("title"), 6000),
+      window.setTimeout(onIntroEnd, 7200),
     ];
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [gate, onIntroEnd]);
@@ -519,33 +574,24 @@ function BootScreen({
     };
   }, [gate, onPress]);
 
-  if (gate === "menu" || gate === "shelf" || gate === "select") return null;
+  if (gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black text-[#efe6d6]">
-      {gate === "intro" && frame === "mark" ? (
-        <div className="grid h-full place-items-center bg-[#cfcfcf] text-[#171717]">
-          <div className="flex flex-col items-center">
-            <p className="font-display text-4xl font-black tracking-[0.28em] sm:text-6xl">BERGFILM</p>
-            <div className="relative my-6 size-36 rotate-45 bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000] shadow-[8px_8px_0_#2b2b2b]">
-              <div className="absolute inset-[18%] bg-[#cfcfcf]" />
-              <div className="absolute inset-[34%] bg-gradient-to-br from-[#ffe08a] via-[#ff5a1f] to-[#8d0000]" />
-            </div>
-            <p className="font-display text-xs tracking-[0.46em]">UNTERHALTUNG</p>
-          </div>
-        </div>
-      ) : null}
-      {gate === "intro" && frame === "title" ? (
-        <div className="grid h-full place-items-center">
-          <div className="text-center">
-            <p className="font-display text-[10px] tracking-[0.55em] text-[#b7aa96]">SECRET</p>
-            <p className="mt-3 font-display text-4xl font-black tracking-[0.16em] text-[#ff3b2f] [text-shadow:5px_5px_0_#4a0000] sm:text-6xl">
-              TALES
-            </p>
-            <p className="mt-8 font-display text-[11px] font-bold tracking-[0.28em] text-[#b7aa96] sm:text-xs">
-              (MIT GAMEPAD EMPFOHLEN)
-            </p>
-          </div>
+    <div className={`absolute inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
+      {gate === "intro" ? (
+        <div className="absolute inset-0 overflow-hidden bg-white">
+          <img
+            src={gameAsset("/images/intro-loadscreen.webp?v=3")}
+            alt=""
+            aria-hidden="true"
+            className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-[1200ms] ease-in-out ${frame === "loading" ? "opacity-100" : "opacity-0"}`}
+          />
+          <img
+            src={gameAsset("/images/title-menu.webp?v=3")}
+            alt=""
+            aria-hidden="true"
+            className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-[1200ms] ease-in-out ${frame === "title" ? "opacity-100" : "opacity-0"}`}
+          />
         </div>
       ) : null}
       {gate === "press" ? (
@@ -556,14 +602,14 @@ function BootScreen({
         </div>
       ) : null}
       {gate === "load" ? (
-        <div className="grid h-full place-items-center px-6">
-          <div className="w-full max-w-xs text-center">
-            <p className="font-display text-xs tracking-[0.4em]">WIRD GELADEN</p>
-            <div className="mt-4 h-3 border border-[#efe6d6]">
-              <div className="h-full bg-[#efe6d6]" style={{ width: `${Math.max(2, Math.min(100, progress))}%` }} />
-            </div>
-            <p className="mt-3 font-display text-xs tracking-[0.28em]">{Math.round(progress)}%</p>
-            <p className="mt-2 font-display text-[10px] tracking-[0.22em] text-[#b7aa96]">{error ?? label}</p>
+        <div className="relative h-full w-full">
+          <div className="absolute inset-x-5 bottom-[18%] text-center sm:bottom-[20%]">
+            <p className="font-display text-sm tracking-[0.08em] text-[#d8d1c8] sm:text-base">{quote.text}</p>
+            <p className="mt-3 font-display text-[10px] tracking-[0.22em] text-[#918a82]">({quote.ref} · ELBERFELDER 1871)</p>
+            {error ? <p className="mt-4 font-display text-xs text-[#b7aa96]">{error}</p> : null}
+          </div>
+          <div className="absolute inset-x-0 bottom-0 h-[5px] bg-[#292725]">
+            <div className="h-full bg-[#d8d1c8] transition-[width] duration-300 ease-out" style={{ width: `${Math.max(2, Math.min(100, progress))}%` }} />
           </div>
         </div>
       ) : null}
@@ -576,14 +622,16 @@ export function LastStop() {
   const engineRef = useRef<NightEngine | null>(null);
   const [snap, setSnap] = useState<Snapshot>(EMPTY);
   const [ready, setReady] = useState(false);
-  const [selectedMap, setSelectedMap] = useState<MapId>("bergheim");
+  // Bergheim remains legacy/internal only. The playable Chapter 1 is Katzenelnbogen.
+  const [selectedMap, setSelectedMap] = useState<MapId>("epilog");
+  const [selectedDifficulty, setSelectedDifficulty] = useState<Difficulty>("normal");
   const [loadedMap, setLoadedMap] = useState<MapId | null>(null);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"shelf" | "select" | "intro" | "press" | "load" | "menu">("intro");
+  const [gate, setGate] = useState<"shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("intro");
   const [progress, setProgress] = useState(0);
-  const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId } | null>(null);
+  const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
   const wantsStart = useRef<boolean | null>(null);
   const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "menu" : current)), []);
@@ -598,9 +646,26 @@ export function LastStop() {
   }, []);
 
   useEffect(() => {
+    // Start/preload the menu soundtrack during the white intro card so it is
+    // already running when the title menu fades in. Browser autoplay rules may
+    // still require the first pointer/key/gamepad gesture to unlock audio.
+    if (gate === "intro") {
+      void startMusic();
+      const unlockOnIntroGesture = () => {
+        // unlockAudio resumes the context and requests the already-preloaded
+        // soundtrack. Do not start a second concurrent track load here.
+        unlockAudio();
+      };
+      window.addEventListener("pointerdown", unlockOnIntroGesture, { once: true });
+      window.addEventListener("keydown", unlockOnIntroGesture, { once: true });
+      return () => {
+        window.removeEventListener("pointerdown", unlockOnIntroGesture);
+        window.removeEventListener("keydown", unlockOnIntroGesture);
+      };
+    }
     if (gate !== "menu") return;
     unlockAudio();
-    void startMusic();
+    return;
   }, [gate]);
 
   useEffect(() => {
@@ -621,6 +686,13 @@ export function LastStop() {
   useEffect(() => {
     const request = loadRequest;
     if (!request) return;
+    // Bergheim stays in the repository as an internal legacy archive only.
+    // Reject stale or manually injected selections before the legacy loader branch.
+    if ((request.map as string) === "bergheim") {
+      setBootError("Bergheim ist archiviert und nicht spielbar.");
+      setGate("chapter");
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -661,109 +733,107 @@ export function LastStop() {
       start: number,
       span: number,
     ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
-      const response = await fetch(gameAsset(path), {
-        cache: "force-cache",
-        signal: loadAbort.signal,
-      });
-      if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
-
-      const contentLength = Number(response.headers.get("content-length") ?? 0);
-      const contentEncoding = response.headers.get("content-encoding");
-      const canStreamIntoBuffer =
-        Boolean(response.body) &&
-        Number.isSafeInteger(contentLength) &&
-        contentLength > 0 &&
-        (!contentEncoding || contentEncoding === "identity");
-
+      const isGzipAsset = path.toLowerCase().endsWith(".gz");
       let data: ArrayBuffer;
-      if (canStreamIntoBuffer && response.body) {
-        // Allocate exactly one GLB buffer and stream the response directly into it.
-        // This avoids keeping an array of chunks plus a second full-size copy.
-        const bytes = new Uint8Array(contentLength);
-        const reader = response.body.getReader();
+
+      // GitHub Pages may fail to serve the single large .gz map reliably.
+      // Fetch five smaller static pieces and reassemble the original gzip stream.
+      if (path === "/models/katzenelnbogen-v5-optimized.glb.gz") {
+        const partLengths = [18_874_368, 18_874_368, 18_874_368, 18_874_368, 12_660_554];
+        const totalBytes = partLengths.reduce((sum, size) => sum + size, 0);
+        const assembled = new Uint8Array(totalBytes);
         let received = 0;
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (received + value.byteLength > contentLength) {
-              throw new Error(`Die Modelldatei ist größer als angekündigt: ${path}`);
-            }
-            bytes.set(value, received);
-            received += value.byteLength;
-            if (!dead) {
-              setProgress(start + Math.min(span, Math.round((span * received) / contentLength)));
-            }
+
+        for (let index = 0; index < partLengths.length; index += 1) {
+          const partPath = `${path}.part${String(index).padStart(2, "0")}`;
+          const response = await fetch(gameAsset(partPath), {
+            cache: "force-cache",
+            signal: loadAbort.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`Kartenteil fehlt oder nicht erreichbar (${response.status}): ${partPath}`);
           }
-        } finally {
-          reader.releaseLock();
+          const part = await response.arrayBuffer();
+          if (part.byteLength !== partLengths[index]) {
+            throw new Error(`Kartenteil unvollständig (${part.byteLength}/${partLengths[index]} Byte): ${partPath}`);
+          }
+          assembled.set(new Uint8Array(part), received);
+          received += part.byteLength;
+          if (!dead) setProgress(start + Math.min(span, Math.round((span * received) / totalBytes)));
         }
-        if (received !== contentLength) {
-          throw new Error(`Die Modelldatei wurde unvollständig geladen (${received}/${contentLength} Byte): ${path}`);
-        }
-        data = bytes.buffer;
+
+        data = assembled.buffer;
       } else {
-        // Fallback for hosts that omit Content-Length or apply HTTP compression.
-        data = await response.arrayBuffer();
-        if (!dead) setProgress(start + span);
-      }
-
-      // The optimized V5 map is stored as gzip because its uncompressed GLB
-      // exceeds GitHub's single-file limit. Decompress it in-browser before GLTF parsing.
-      if (path.toLowerCase().endsWith(".gz")) {
-        if (typeof DecompressionStream === "undefined") {
-          throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
-        }
-        const decompressed = new Blob([data])
-          .stream()
-          .pipeThrough(new DecompressionStream("gzip"));
-        data = await new Response(decompressed).arrayBuffer();
-      }
-
-      if (dead) throw new Error("Ladevorgang abgebrochen.");
-      return new Promise((resolve, reject) => {
-        loader.parse(data, gameAsset("/models/"), resolve, reject);
-      });
-    };
-
-    // GitHub's browser uploader limits individual files, so V5 is distributed
-    // as five chunks below 25 MB each. They are assembled into one gzip stream
-    // in memory, decompressed, and then parsed as the original GLB.
-    const loadModelParts = async (
-      loader: import("three/addons/loaders/GLTFLoader.js").GLTFLoader,
-      paths: string[],
-      sizes: number[],
-      start: number,
-      span: number,
-    ): Promise<import("three/addons/loaders/GLTFLoader.js").GLTF> => {
-      if (paths.length !== sizes.length) throw new Error("V5-Mapteile sind unvollständig konfiguriert.");
-      const totalBytes = sizes.reduce((sum, size) => sum + size, 0);
-      const compressed = new Uint8Array(totalBytes);
-      let offset = 0;
-
-      for (let index = 0; index < paths.length; index++) {
-        const response = await fetch(gameAsset(paths[index]), {
+        const response = await fetch(gameAsset(path), {
           cache: "force-cache",
           signal: loadAbort.signal,
         });
-        if (!response.ok) throw new Error(`Mapteil fehlt oder nicht erreichbar (${response.status}): ${paths[index]}`);
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.byteLength !== sizes[index]) {
-          throw new Error(`Mapteil hat eine falsche Größe: ${paths[index]} (${bytes.byteLength}/${sizes[index]})`);
+        if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
+
+        const contentLength = Number(response.headers.get("content-length") ?? 0);
+        const contentEncoding = response.headers.get("content-encoding");
+        // Browsers transparently decode HTTP Content-Encoding: gzip. Some hosts
+        // retain the compressed Content-Length while fetch() exposes decoded bytes.
+        const canStreamIntoBuffer =
+          !isGzipAsset &&
+          Boolean(response.body) &&
+          Number.isSafeInteger(contentLength) &&
+          contentLength > 0 &&
+          (!contentEncoding || contentEncoding === "identity");
+
+        if (canStreamIntoBuffer && response.body) {
+          const bytes = new Uint8Array(contentLength);
+          const reader = response.body.getReader();
+          let received = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (received + value.byteLength > contentLength) {
+                throw new Error(`Die Modelldatei ist größer als angekündigt: ${path}`);
+              }
+              bytes.set(value, received);
+              received += value.byteLength;
+              if (!dead) {
+                setProgress(start + Math.min(span, Math.round((span * received) / contentLength)));
+              }
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          if (received !== contentLength) {
+            throw new Error(`Die Modelldatei wurde unvollständig geladen (${received}/${contentLength} Byte): ${path}`);
+          }
+          data = bytes.buffer;
+        } else {
+          data = await response.arrayBuffer();
+          if (!dead) setProgress(start + span);
         }
-        compressed.set(bytes, offset);
-        offset += bytes.byteLength;
-        if (!dead) setProgress(start + Math.round((span * (index + 1)) / paths.length));
       }
 
-      if (dead) throw new Error("Ladevorgang abgebrochen.");
-      if (typeof DecompressionStream === "undefined") {
-        throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+      // GitHub Pages or the browser may transparently decode HTTP gzip.
+      // Only run our own gzip decompressor when the downloaded bytes still carry
+      // the gzip signature. If the response is already a GLB, keep it as-is.
+      if (isGzipAsset) {
+        const bytes = new Uint8Array(data);
+        const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+        const isGlb = bytes.byteLength >= 4 &&
+          bytes[0] === 0x67 && bytes[1] === 0x6c &&
+          bytes[2] === 0x54 && bytes[3] === 0x46;
+
+        if (isGzip) {
+          if (typeof DecompressionStream === "undefined") {
+            throw new Error("Dieser Browser unterstützt keine gzip-Dekomprimierung.");
+          }
+          const decompressed = new Blob([data])
+            .stream()
+            .pipeThrough(new DecompressionStream("gzip"));
+          data = await new Response(decompressed).arrayBuffer();
+        } else if (!isGlb) {
+          throw new Error("Die V5-Datei ist weder eine gültige GZIP-Datei noch ein GLB.");
+        }
       }
-      const stream = new Blob([compressed])
-        .stream()
-        .pipeThrough(new DecompressionStream("gzip"));
-      const data = await new Response(stream).arrayBuffer();
+
       if (dead) throw new Error("Ladevorgang abgebrochen.");
       return new Promise((resolve, reject) => {
         loader.parse(data, gameAsset("/models/"), resolve, reject);
@@ -773,53 +843,46 @@ export function LastStop() {
 
     void (async () => {
       try {
-        const [{ NightEngine: Engine }, { GLTFLoader }, { DRACOLoader }] = await Promise.all([
-          import("@/game/ps1/engine"),
-          import("three/addons/loaders/GLTFLoader.js"),
-          import("three/addons/loaders/DRACOLoader.js"),
-        ]);
         draco = new DRACOLoader();
         draco.setDecoderPath(gameAsset("/draco/"));
         const loader = new GLTFLoader();
         loader.setDRACOLoader(draco);
 
-        if (request.map === "katzenelnbogen") {
+        if (request.map === "epilog") {
+          await paint("Epilog – Testkarte laden", 6);
+          const map = await loadModel(loader, "/models/epilog-map-demo.glb", 8, 48);
+          if (dead) return;
+          await paint("Kiko vorbereiten", 58);
+          const character = await loadModel(loader, "/models/kiko-player.glb", 60, 34);
+          if (dead) return;
+          const mapPack = prepareEpilog(map.scene);
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          await paint("Epilog-Welt vorbereiten", 96);
+          engine = new Engine(canvas, mapPack, {
+            characterId: "kiko",
+            testMode: true,
+            difficulty: request.difficulty,
+          });
+        } else if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          let map: import("three/addons/loaders/GLTFLoader.js").GLTF;
-          try {
-            await paint("Neue Karte Katzenelnbogen V5", 6);
-            map = await loadModelParts(
-              loader,
-              [
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part00",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part01",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part02",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part03",
-                "/models/katzenelnbogen-v5-optimized.glb.gz.part04",
-              ],
-              [18874368, 18874368, 18874368, 18874368, 12660554],
-              8,
-              42,
-            );
-          } catch (error) {
-            // Keep the published game playable until the V5 archive is present
-            // in public/models; use V4 as a safe fallback in the meantime.
-            console.warn("Katzenelnbogen V5 noch nicht verfügbar – V4 wird geladen:", error);
-            await paint("V5 nicht verfügbar – bisherige Karte laden", 6);
-            map = await loadModel(loader, "/models/katzenelnbogen-v4-webp-512.glb", 8, 42);
-          }
+          await paint("Neue Karte Katzenelnbogen V5", 6);
+          const map = await loadModel(
+            loader,
+            "/models/katzenelnbogen-v5-optimized.glb.gz",
+            8,
+            42,
+          );
           if (dead) return;
           await paint("Figur Kiko", 54);
           const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
           if (dead) return;
-          const { prepareKatzenelnbogen } = await import("@/game/ps1/katzenelnbogen");
           const mapPack = prepareKatzenelnbogen(map.scene);
-          const { installKikoCharacter } = await import("@/game/ps1/actors");
           installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
           await paint("Welt wird vorbereitet", 96);
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
             testMode: true,
+            difficulty: request.difficulty,
           });
           await paint("Monster aus Kapitel 1 laden", 96);
           try {
@@ -933,7 +996,6 @@ export function LastStop() {
           await paint("Karte Bergheim", 40);
           const map = await loadModel(loader, "/models/bergheim.bin?v=14", 42, 46);
           if (dead) return;
-          const { prepareMap } = await import("@/game/ps1/mapload");
           await paint("Welt wird vorbereitet", 92);
           engine = new Engine(canvas, prepareMap(map.scene));
           await paint("Gegner laden", 96);
@@ -1000,15 +1062,17 @@ export function LastStop() {
         if (wantsStart.current !== null) {
           const keep = wantsStart.current;
           wantsStart.current = null;
-          engine.begin(keep);
+          engine.begin(keep, request.difficulty);
         }
         setBoot("Start");
       } catch (error) {
+        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
         console.error("Das Spiel konnte nicht geladen werden:", error);
         if (!dead) {
-          setBootError("Laden fehlgeschlagen. Prüfe die Verbindung und starte die Karte erneut.");
+          setBootError(`Laden fehlgeschlagen: ${detail.slice(0, 220)}`);
           setBoot("Laden fehlgeschlagen");
-          setGate("select");
+          // Keep the chapter picker open so the failed map can be retried directly.
+          setGate("chapter");
         }
       }
     })();
@@ -1030,16 +1094,31 @@ export function LastStop() {
 
   const eng = engineRef.current;
   const playing = snap.phase === "intro" || snap.phase === "play" || snap.phase === "beat";
-  const spoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "MARIUS", text: snap.aside } : null);
+  const rawSpoken = snap.line ?? (snap.reading ? { speaker: snap.reading.title, text: snap.reading.body } : null) ?? snap.blurb ?? (snap.aside ? { speaker: "KIKO", text: snap.aside } : null);
+  const spoken = rawSpoken && loadedMap === "katzenelnbogen" && rawSpoken.speaker === "MARIUS"
+    ? { ...rawSpoken, speaker: "KIKO" }
+    : rawSpoken;
 
   function startSelectedMap() {
-    // Unlock browser audio from the user's Start click before map loading begins.
+    // Difficulty is selected first; the next screen chooses Epilog or Chapter 1.
     unlockAudio();
     setMapPickerOpen(false);
+    setGate("chapter");
+  }
+
+  function loadSelectedMap(mapToLoad: MapId) {
+    if ((mapToLoad as string) === "bergheim") {
+      setBootError("Bergheim ist archiviert und nicht spielbar.");
+      setGate("chapter");
+      return;
+    }
+    unlockAudio();
+    setSelectedMap(mapToLoad);
     const engine = engineRef.current;
-    if (engine && loadedMap === selectedMap) {
+    if (engine && loadedMap === mapToLoad) {
       setBootError(null);
-      engine.begin(false);
+      engine.begin(false, selectedDifficulty);
+      setGate("menu");
       return;
     }
     engine?.dispose();
@@ -1050,12 +1129,15 @@ export function LastStop() {
     setBootError(null);
     setProgress(2);
     setGate("load");
-    setLoadRequest({ id: ++loadSequence.current, map: selectedMap });
+    setLoadRequest({ id: ++loadSequence.current, map: mapToLoad, difficulty: selectedDifficulty });
   }
 
   function backFromMapPicker() {
-    if (gate === "select") {
+    if (gate === "chapter") {
+      setGate("select");
+    } else if (gate === "select") {
       setGate("shelf");
+      setMapPickerOpen(false);
     } else {
       setMapPickerOpen(false);
     }
@@ -1080,9 +1162,9 @@ export function LastStop() {
       />
       {gate === "shelf" ? <Shelf onPlay={() => setGate("select")} /> : null}
       {gate === "select" || mapPickerOpen ? (
-        <MapSelection
-          selectedMap={selectedMap}
-          onSelect={setSelectedMap}
+        <DifficultySelection
+          selectedDifficulty={selectedDifficulty}
+          onSelect={setSelectedDifficulty}
           onStart={startSelectedMap}
           onBack={backFromMapPicker}
           error={bootError}
@@ -1090,32 +1172,34 @@ export function LastStop() {
           padOn={snap.padOn}
         />
       ) : null}
+      {gate === "chapter" ? (
+        <ChapterSelection
+          selectedMap={selectedMap}
+          onSelect={setSelectedMap}
+          onConfirm={() => loadSelectedMap(selectedMap)}
+          onBack={backFromMapPicker}
+          padOn={snap.padOn}
+          error={bootError}
+        />
+      ) : null}
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
-        <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
-          {loadedMap === "katzenelnbogen" ? (
-            <span className="grid size-11 place-items-center border border-amber bg-counter font-display text-xl font-bold text-amber">K</span>
-          ) : (
-            <img src={gameAsset("/art/marius.jpg")} alt="" className="size-11 object-cover object-top" />
-          )}
-          <div>
-            <p className="font-display text-lg font-bold leading-none tracking-widest text-amber">
-              {loadedMap === "katzenelnbogen" ? "KIKO" : "MARIUS"}
-            </p>
-            <p className="font-display text-xs tracking-widest text-muted tabular-nums">
-              {loadedMap === "katzenelnbogen"
-                ? "SECRET TALES · KATZENELNBOGEN"
-                : playing || snap.phase === "beat"
-                ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}`
-                : "SECRET TALES"}
-              {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
-            </p>
-            <Life life={snap.life} />
-          </div>
-        </div>
-        <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
-          {loadedMap !== "katzenelnbogen" ? (
-            <>
+        {loadedMap === "katzenelnbogen" || loadedMap === "epilog" ? (
+          <Life life={snap.life} />
+        ) : (
+          <>
+            <div className="flex items-center gap-2 bg-asphalt/75 pr-3">
+              <img src={gameAsset("/art/marius.jpg")} alt="" className="size-11 object-cover object-top" />
+              <div>
+                <p className="font-display text-lg font-bold leading-none tracking-widest text-amber">MARIUS</p>
+                <p className="font-display text-xs tracking-widest text-muted tabular-nums">
+                  {playing || snap.phase === "beat" ? `SA ${snap.clock} · ${GAIT_LABEL[snap.gait]}` : "SECRET TALES"}
+                  {playing && snap.customer ? ` · ${snap.index + 1}/${snap.total || 5}` : ""}
+                </p>
+                <Life life={snap.life} />
+              </div>
+            </div>
+            <div className="pointer-events-auto flex items-center gap-2 bg-asphalt/75 px-2 py-1">
               <IconButton label="Notiz" onClick={() => eng?.openNote()}>
                 <BookOpen aria-hidden />
               </IconButton>
@@ -1125,12 +1209,12 @@ export function LastStop() {
               <IconButton label="Karte" onClick={() => eng?.toggleMap()}>
                 <span className="font-display text-[11px] font-bold tracking-widest">M</span>
               </IconButton>
-            </>
-          ) : null}
-          <IconButton label={snap.muted ? "Ton an" : "Ton aus"} onClick={() => eng?.toggleMute()}>
-            {snap.muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
-          </IconButton>
-        </div>
+              <IconButton label={snap.muted ? "Ton an" : "Ton aus"} onClick={() => eng?.toggleMute()}>
+                {snap.muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
+              </IconButton>
+            </div>
+          </>
+        )}
       </header>
 
       {snap.phase === "title" && gate === "menu" && !mapPickerOpen ? (
@@ -1143,38 +1227,43 @@ export function LastStop() {
       ) : null}
 
       <BootScreen gate={gate} progress={progress} label={boot} error={bootError} onIntroEnd={endIntro} onPress={pressBoot} />
-      <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen"} />
+      <MobileControls engine={eng} active={playing && !snap.paused} testMode={loadedMap === "katzenelnbogen" || loadedMap === "epilog"} />
 
       {snap.inv && snap.phase !== "title" ? (
         <div className="ps1-hud-text absolute inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm">
-          <div className="relative w-[min(96vw,1000px)] aspect-[1672/941] max-h-[88svh]">
-            <img src={gameAsset("/images/inventory-panel.webp?v=2")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
-            <div className="absolute left-[12.5%] right-[12.5%] top-[24%] grid h-[34%] grid-cols-3 gap-[2.4%]">
+          <div className="relative w-[min(96vw,1000px)] aspect-[16/9] max-h-[88svh]">
+            <img src={gameAsset("/images/inventory-panel.webp?v=4")} alt="Inventory" className="absolute inset-0 h-full w-full object-contain [image-rendering:pixelated]" />
+            <div className="absolute left-[15.3%] right-[14.8%] top-[26.3%] grid h-[35.7%] grid-cols-3 gap-[1.7%]">
               {snap.slots.map((item, index) => (
                 <button
                   key={index}
                   type="button"
                   aria-label={`Inventory slot ${index + 1}`}
                   onClick={() => eng?.pickSlot(index)}
-                  className={`flex min-w-0 items-end justify-center border-2 p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e6d3c2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "border-[#ff7b32] bg-orange-500/10 shadow-[inset_0_0_18px_rgba(255,89,28,.25),0_0_12px_rgba(255,89,28,.55)]" : "border-transparent bg-black/10"}`}
+                  className={`relative flex min-w-0 items-center justify-center rounded-sm p-1 text-center font-serif text-[clamp(9px,1.5vw,14px)] text-[#e0e8f2] [text-shadow:0_2px_4px_#000] ${index === snap.slot ? "outline outline-2 outline-offset-[-5px] outline-[#c9d6e8] bg-sky-100/5 shadow-[inset_0_0_18px_rgba(190,210,235,.16),0_0_12px_rgba(170,195,225,.35)]" : "bg-transparent"}`}
                 >
-                  {item === "med" ? <span className="mb-1 border border-[#d8c8b7] bg-[#1d3a28]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span> : <span className="mb-1 bg-black/70 px-2 py-1 text-[#a28d7c]">EMPTY</span>}
+                  {item === "med" ? (
+                    <span className="border border-[#aebed0]/70 bg-[#101a29]/90 px-2 py-1 font-display text-sm font-bold">+ MEDIKIT</span>
+                  ) : null}
+                  <span className="absolute -bottom-[1.45rem] left-0 right-0 text-center font-serif text-[clamp(9px,1.3vw,13px)] text-[#bdc9d8] [text-shadow:0_2px_4px_#000]">
+                    {item === "med" ? "MEDIKIT" : "EMPTY"}
+                  </span>
                 </button>
               ))}
             </div>
-            <div className="absolute left-[11%] right-[11%] top-[64%] flex h-[17%] items-center justify-center overflow-auto px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d8c6b5] [text-shadow:0_2px_4px_#000]">
+            <div className="absolute left-[13%] right-[11%] top-[78%] flex h-[14%] items-center justify-center px-3 text-center font-serif text-[clamp(10px,1.7vw,16px)] leading-relaxed text-[#d5dfec] [text-shadow:0_2px_4px_#000]">
               {snap.slots[snap.slot] === "med" ? (
                 <div>
                   <p className="font-bold tracking-widest text-[#ffb47d]">MEDIKIT</p>
                   <p>Bandage kit. Restores 30% health. The item is consumed after use.</p>
-                  <button type="button" onClick={() => eng?.useItem()} className="mt-2 border border-[#995036] bg-[#27110d] px-5 py-1.5 text-xs tracking-widest text-[#e8d5c3]">USE ITEM</button>
+                  <button type="button" onClick={() => eng?.useItem()} className="mt-2 border border-[#aebed0]/70 bg-[#101a29]/90 px-5 py-1.5 text-xs tracking-widest text-[#e0e8f2]">USE ITEM</button>
                 </div>
               ) : (
                 <p>Empty inventory slot.</p>
               )}
             </div>
-            <button type="button" aria-label="Close inventory" onClick={() => eng?.toggleInv()} className="absolute right-[5%] top-[7%] h-[9%] w-[7%] cursor-pointer bg-transparent text-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff7b32]">Close</button>
-            <p className="absolute inset-x-0 bottom-[-22px] text-center font-serif text-[10px] tracking-widest text-[#d5c0ae]">LEFT / RIGHT SELECT · ENTER / E USE · ESC / I CLOSE</p>
+            <button type="button" aria-label="Close inventory" onClick={() => eng?.toggleInv()} className="absolute right-[5%] top-[7%] h-[9%] w-[7%] cursor-pointer bg-transparent text-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#c9d6e8]">Close</button>
+            <p className="absolute inset-x-0 bottom-[-22px] text-center font-serif text-[10px] tracking-widest text-[#d5dfec]">LEFT / RIGHT SELECT · ENTER / E USE · ESC / I CLOSE</p>
           </div>
         </div>
       ) : null}
@@ -1316,7 +1405,7 @@ export function LastStop() {
         </div>
       ) : null}
 
-      {playing ? (
+      {playing && loadedMap !== "katzenelnbogen" ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col gap-2 p-3">
           <p className="bg-asphalt/75 px-3 py-2 font-display text-[10px] leading-relaxed tracking-widest text-muted sm:text-xs">
             {snap.padOn
@@ -1462,14 +1551,14 @@ function MobileControls({
 function Life({ life }: { life: number }) {
   const shown = Math.round(Math.max(0, Math.min(100, life)));
   return (
-    <div className="mt-1.5 w-40 max-w-[42vw]">
+    <div className="mt-1.5 w-52 max-w-[52vw] sm:w-56 md:w-60">
       <div className="relative w-full">
-        <img src={gameAsset("/images/health-bar.webp?v=2")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
-        <div className="absolute left-[25%] right-[7%] top-[43%] h-[24%] overflow-hidden">
-          <div className="absolute inset-y-0 right-0 bg-[#100907]/95" style={{ width: `${100 - shown}%` }} />
+        <img src={gameAsset("/images/health-bar.webp?v=4")} alt="Health" className="block h-auto w-full [image-rendering:pixelated]" />
+        <div className="absolute left-[25%] right-[3.5%] top-[45%] h-[34%] overflow-hidden">
+          <div className="absolute inset-y-0 right-0 bg-[#05080d]/90" style={{ width: `${100 - shown}%` }} />
         </div>
       </div>
-      <span className="mt-[-2px] block text-right font-display text-[10px] font-bold tracking-widest text-[#f0c7a4] tabular-nums">{shown}%</span>
+      <span className="mt-[-2px] block text-right font-display text-[11px] font-bold tracking-widest text-[#cbd5e1] tabular-nums">{shown}%</span>
     </div>
   );
 }

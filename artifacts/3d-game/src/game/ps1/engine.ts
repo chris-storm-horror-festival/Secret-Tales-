@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { gameAsset } from "@/game/assets";
 import {
   buildShift,
   clockLabel,
@@ -10,7 +11,7 @@ import {
   type ReadKind,
   type TestId,
 } from "@/game/data";
-import { bossOn, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, startMusic, stepFeet, unlockAudio } from "@/game/audio";
+import { bossOn, classifyFootstepSurface, followPadAudio, isMuted, playChime, playClip, playDread, playRegister, playStamp, playThunk, setAmbience, setBossMusic, setMonsterBreath, setMuted, stepFeet, unlockAudio, type FootstepSurface } from "@/game/audio";
 import { makeActor, stepMarius, swing, type Actor, type Gait } from "@/game/ps1/actors";
 import { disposePs1, ps1, ps1Image, applyPs1, snapUniform } from "@/game/ps1/mat";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
@@ -21,10 +22,33 @@ import { FINDS, MEDKIT_SPOTS, SPOTS, type Spot } from "@/game/ps1/spots";
 import { CombatSystem, EnemyBrain, EnemyPerception, EnvironmentController, type EnvironmentProfileId } from "@/game/engine2";
 
 export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "death" | "fired" | "dawn";
+export type Difficulty = "easy" | "normal" | "hard";
+const DAMAGE_MULTIPLIER: Record<Difficulty, number> = { easy: 0.65, normal: 1, hard: 1.65 };
 
 export type GfxLevel = "low" | "mid" | "high";
 
-const GFX_KEY = "bergheim-gfx";
+const GFX_KEY = "secret-tales-ps1-gfx";
+export type MistLevel = "low" | "normal" | "high" | "ultra";
+const MIST_KEY = "secret-tales-mist";
+const MIST_COUNTS: Record<MistLevel, number> = { low: 18, normal: 30, high: 44, ultra: 58 };
+export const MIST_LABEL: Record<MistLevel, string> = {
+  low: "WENIG",
+  normal: "NORMAL",
+  high: "STARK",
+  ultra: "SEHR STARK",
+};
+const mistWatch = new Set<(level: MistLevel) => void>();
+export function mistLevel(): MistLevel {
+  try {
+    const saved = localStorage.getItem(MIST_KEY);
+    if (saved === "low" || saved === "normal" || saved === "high" || saved === "ultra") return saved;
+  } catch {}
+  return "high";
+}
+export function storeMist(level: MistLevel) {
+  try { localStorage.setItem(MIST_KEY, level); } catch {}
+  for (const fn of mistWatch) fn(level);
+}
 const GFX = {
   low: { w: 320, h: 240, fog: 14, far: 30, rain: 120 },
   mid: { w: 480, h: 360, fog: 24, far: 46, rain: 560 },
@@ -45,7 +69,7 @@ export function gfxLevel(): GfxLevel {
   } catch {
     // Private mode can block storage. Medium is the fallback.
   }
-  return "mid";
+  return "low";
 }
 
 export function storeGfx(level: GfxLevel) {
@@ -149,9 +173,9 @@ export type Snapshot = {
 };
 
 const RADIUS = 0.34;
-const MAX_STEP_UP = 0.85;
+const MAX_STEP_UP = 1.05;
 const MAX_STEP_DOWN = 2.4;
-const MIN_GROUND_NORMAL_Y = 0.55;
+const MIN_GROUND_NORMAL_Y = 0.42;
 
 type Shot = {
   name: string;
@@ -354,6 +378,7 @@ export class NightEngine {
   private gaitPhase = 0;
   private gait: Gait = "idle";
   private life = 100;
+  private difficulty: Difficulty = "normal";
   private reduce: boolean;
   private blocks: Block[];
   private walkables: THREE.Object3D[] = [];
@@ -374,6 +399,21 @@ export class NightEngine {
   private torch: THREE.SpotLight;
   private fog: THREE.Fog;
   private environment!: EnvironmentController;
+  private ambientMist: {
+    sprite: THREE.Sprite;
+    offsetX: number;
+    offsetZ: number;
+    height: number;
+    phase: number;
+    speed: number;
+    drift: number;
+    width: number;
+    depth: number;
+    opacity: number;
+  }[] = [];
+  private ambientMistTexture: THREE.CanvasTexture | null = null;
+  private activeMistLevel: MistLevel = "high";
+  private unMist = () => {};
   private ambientLight!: THREE.AmbientLight;
   private worldLight!: THREE.DirectionalLight;
   private enemyPerception = new EnemyPerception();
@@ -390,12 +430,25 @@ export class NightEngine {
   private reach = 30;
   private cullAcc = 0;
   private rainLive = 860;
-  private props: Record<AreaId, { mesh: THREE.Object3D; minX: number; maxX: number; minZ: number; maxZ: number }[]> = {
+  private props: Record<AreaId, {
+    mesh: THREE.Object3D;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    targetOpacity: number;
+    fadeMaterials: { material: THREE.Material; baseOpacity: number }[];
+  }[]> = {
     tank: [],
     city: [],
     camp: [],
   };
   private snowSheet: THREE.Mesh | null = null;
+  private snowParticleTexture: THREE.Texture | null = null;
+  private groundFlakeTexture: THREE.Texture | null = null;
+  private groundFlakeGeometry: THREE.BufferGeometry | null = null;
+  private groundFlakes: { mesh: THREE.Mesh; life: number; duration: number }[] = [];
+  private groundFlakeSpawnAcc = 0;
   private prints: { mesh: THREE.Mesh; life: number }[] = [];
   private stepAcc = 0;
   private stepSide = false;
@@ -524,10 +577,11 @@ export class NightEngine {
   constructor(
     canvas: HTMLCanvasElement,
     pack?: MapPack,
-    options: { characterId?: string; testMode?: boolean } = {},
+    options: { characterId?: string; testMode?: boolean; difficulty?: Difficulty } = {},
   ) {
     this.canvas = canvas;
     this.testMode = options.testMode ?? false;
+    this.difficulty = options.difficulty ?? "normal";
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
     this.performanceLocked =
       /Xbox/i.test(navigator.userAgent) ||
@@ -544,6 +598,11 @@ export class NightEngine {
       depth: true,
     });
     this.renderer.setPixelRatio(1);
+    // Subtle Secret Tales horror-film grade: keep almost all natural colour,
+    // with only 20% desaturation, a little extra contrast and slightly darker exposure.
+    // Applied to the WebGL canvas only, leaving menus and HUD untouched.
+    this.renderer.domElement.style.filter =
+      "grayscale(0.20) saturate(1.02) contrast(1.06) brightness(0.92)";
     this.renderer.shadowMap.enabled = false;
     this.renderer.setClearColor(this.testMode ? 0x514d55 : 0xc8d2dc);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -652,29 +711,29 @@ export class NightEngine {
       this.rainPos[i * 3 + 1] = 2 + Math.random() * 12;
       this.rainPos[i * 3 + 2] = (Math.random() - 0.5) * 18;
     }
-    const flake = document.createElement("canvas");
-    flake.width = 2;
-    flake.height = 2;
-    const paint = flake.getContext("2d");
-    if (paint) {
-      paint.fillStyle = "#ffffff";
-      paint.fillRect(0, 0, 2, 2);
-    }
-    const flakeMap = new THREE.CanvasTexture(flake);
-    flakeMap.magFilter = THREE.NearestFilter;
-    flakeMap.minFilter = THREE.NearestFilter;
-    flakeMap.generateMipmaps = false;
+    // Use the two authored transparent WebP snowflakes: 10x10 for falling
+    // particles and 64x64 for detailed flakes that briefly settle on surfaces.
+    this.snowParticleTexture = new THREE.TextureLoader().load(gameAsset("/images/snowflake-10x10.webp"));
+    this.snowParticleTexture.colorSpace = THREE.SRGBColorSpace;
+    this.snowParticleTexture.magFilter = THREE.NearestFilter;
+    this.snowParticleTexture.minFilter = THREE.NearestFilter;
+    this.snowParticleTexture.generateMipmaps = false;
+    this.groundFlakeTexture = new THREE.TextureLoader().load(gameAsset("/images/snowflake-64x64.webp"));
+    this.groundFlakeTexture.colorSpace = THREE.SRGBColorSpace;
+    this.groundFlakeTexture.magFilter = THREE.NearestFilter;
+    this.groundFlakeTexture.minFilter = THREE.NearestFilter;
+    this.groundFlakeTexture.generateMipmaps = false;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.rainPos, 3));
     this.rain = new THREE.Points(
       geo,
       new THREE.PointsMaterial({
-        map: flakeMap,
+        map: this.snowParticleTexture,
         color: 0xffffff,
-        size: 0.22,
+        size: 0.16,
         sizeAttenuation: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.72,
         depthWrite: false,
         fog: false,
       }),
@@ -683,6 +742,13 @@ export class NightEngine {
     this.rain.renderOrder = 3;
     this.scene.add(this.rain);
     this.bootSnow();
+    if (this.testMode) {
+      this.activeMistLevel = mistLevel();
+      this.buildAmbientMist();
+      const mistListener = (level: MistLevel) => this.applyMistLevel(level);
+      mistWatch.add(mistListener);
+      this.unMist = () => mistWatch.delete(mistListener);
+    }
 
     this.best = readBest();
     this.muted = isMuted();
@@ -915,7 +981,6 @@ export class NightEngine {
     this.raf = requestAnimationFrame(loop);
     try {
       unlockAudio();
-      void startMusic();
     } catch {
       // Title screen music starts on the first click if the browser blocks it.
     }
@@ -939,10 +1004,10 @@ export class NightEngine {
     this.touchRun = on;
   }
 
-  begin(keep: boolean) {
+  begin(keep: boolean, difficulty: Difficulty = this.difficulty) {
+    this.difficulty = difficulty;
     try {
       unlockAudio();
-      void startMusic();
     } catch {
       // Some phones throw if audio is created off a tap. The shift still starts.
     }
@@ -1375,7 +1440,7 @@ export class NightEngine {
         .clone()
         .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
         .normalize();
-      if (normal.y < 0.72) continue;
+      if (Math.abs(normal.y) < 0.72) continue;
       if (Math.abs(hit.point.y - this.player.y) > 1.05) continue;
       return true;
     }
@@ -1414,6 +1479,23 @@ export class NightEngine {
     const groundTolerance = 0.25;
     this.groundRaycaster.far = MAX_STEP_UP + MAX_STEP_DOWN + groundTolerance;
     this.groundRaycaster.set(this.groundOrigin.set(x, currentY + MAX_STEP_UP, z), this.groundDown);
+
+    // Road meshes are the authoritative walking surface for streets and
+    // driveways. Prefer them over any underlying terrain/floor mesh so Kiko
+    // steps up onto a raised road and down off its edge without sinking.
+    const roadHits = this.roadSurfaces.length
+      ? this.groundRaycaster.intersectObjects(this.roadSurfaces, false)
+      : [];
+    for (const hit of roadHits) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal.clone()
+        .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+        .normalize();
+      const delta = hit.point.y - currentY;
+      if (normal.y < MIN_GROUND_NORMAL_Y || delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
+      return hit.point.y + 0.055;
+    }
+
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
     let bestY = currentY;
     let bestDistance = Infinity;
@@ -1426,7 +1508,7 @@ export class NightEngine {
         .clone()
         .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
         .normalize();
-      if (normal.y < MIN_GROUND_NORMAL_Y) continue;
+      if (Math.abs(normal.y) < MIN_GROUND_NORMAL_Y) continue;
 
       const delta = hit.point.y - currentY;
       // Roads and marked stairs/platforms are authored walking surfaces.
@@ -1450,6 +1532,50 @@ export class NightEngine {
     // Prefer the next tread/raised platform when one is directly underneath
     // Kiko; otherwise retain the nearest valid floor below or at his feet.
     return climbY === null ? bestY : Math.max(climbY, bestY);
+  }
+
+  private footstepSurfaceAtPlayer(): FootstepSurface {
+    this.groundRaycaster.near = 0;
+    this.groundRaycaster.far = 1.6;
+    this.groundRaycaster.set(
+      this.groundOrigin.set(this.player.x, this.player.y + 0.85, this.player.z),
+      this.groundDown,
+    );
+
+    // Road surfaces are tested first, matching the engine's ground-height
+    // priority. Other walkable meshes provide material-specific terrain hits.
+    for (const surfaces of [this.roadSurfaces, this.walkables]) {
+      if (!surfaces.length) continue;
+      const hits = this.groundRaycaster.intersectObjects(surfaces, false);
+      for (const hit of hits) {
+        if (!hit.face) continue;
+        const normal = hit.face.normal
+          .clone()
+          .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+          .normalize();
+        if (Math.abs(normal.y) < 0.48) continue;
+
+        const labels: string[] = [];
+        let object: THREE.Object3D | null = hit.object;
+        while (object) {
+          if (object.name) labels.push(object.name);
+          object = object.parent;
+        }
+
+        const mesh = hit.object as THREE.Mesh;
+        if (mesh.geometry?.name) labels.push(mesh.geometry.name);
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const material = (materials[hit.face.materialIndex] ?? materials[0]) as
+          | THREE.MeshStandardMaterial
+          | undefined;
+        if (material) {
+          if (material.name) labels.push(material.name);
+          if (material.map?.name) labels.push(material.map.name);
+        }
+        return classifyFootstepSurface(labels.join(" "));
+      }
+    }
+    return "default";
   }
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
@@ -1509,7 +1635,8 @@ export class NightEngine {
     if (!foe) return false;
     const pfx = Math.sin(this.bodyYaw);
     const pfz = Math.cos(this.bodyYaw);
-    let spot = this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
+    let spot: { x: number; z: number; score?: number } | null =
+      this.flankSpot(-pfx * 5.5, -pfz * 5.5, true);
     if (!spot) spot = this.flankSpot(-pfx * 4.2, -pfz * 4.2, false);
 
     // V5 may have wider authored collision footprints than the previous map.
@@ -1717,7 +1844,7 @@ export class NightEngine {
       foe.root.rotation.y = foe.yaw;
       foe.mixer?.update(dt);
       if (this.combat.canResolveContact(this.now)) {
-        this.life = Math.max(0, this.life - 7 * 0.42);
+        this.life = Math.max(0, this.life - 7 * 0.42 * DAMAGE_MULTIPLIER[this.difficulty]);
         foe.hitWait = this.now;
         playClip("blood2", 0.55);
       }
@@ -1763,7 +1890,7 @@ export class NightEngine {
     }
     if (brain.state === "hunt") {
       foe.mode = "hunt";
-    } else if (foe.mode !== "stun") {
+    } else {
       foe.mode = "stalk";
     }
     setBossMusic((playerLookingAtEnemy || perception.visible) && dist < 12);
@@ -2246,6 +2373,7 @@ export class NightEngine {
   dispose() {
     this.disposed = true;
     this.unGfx();
+    this.unMist();
     cancelAnimationFrame(this.raf);
     this.timer.disconnect();
     window.removeEventListener("keydown", this.onKeyDown);
@@ -2263,10 +2391,25 @@ export class NightEngine {
     (this.rain.material as THREE.Material).dispose();
     this.snowSheet?.geometry.dispose();
     (this.snowSheet?.material as THREE.Material | undefined)?.dispose();
+    for (const flake of this.groundFlakes) {
+      this.scene.remove(flake.mesh);
+      (flake.mesh.material as THREE.Material).dispose();
+    }
+    this.groundFlakeGeometry?.dispose();
+    this.groundFlakeTexture?.dispose();
+    this.snowParticleTexture?.dispose();
+    this.groundFlakes.length = 0;
     for (const print of this.prints) {
       print.mesh.geometry.dispose();
       (print.mesh.material as THREE.Material).dispose();
     }
+    for (const mist of this.ambientMist) {
+      this.scene.remove(mist.sprite);
+      mist.sprite.material.dispose();
+    }
+    this.ambientMist.length = 0;
+    this.ambientMistTexture?.dispose();
+    this.ambientMistTexture = null;
   }
 
   private encounter() {
@@ -3060,7 +3203,29 @@ export class NightEngine {
             }
           }
         }
-        list.push({ mesh, minX, maxX, minZ, maxZ });
+        // Clone materials per prop so fading one building never changes another
+        // object that shares the same GLTF material.
+        const fadeMaterials: { material: THREE.Material; baseOpacity: number }[] = [];
+        mesh.traverse((node) => {
+          const part = node as THREE.Mesh;
+          if (!part.isMesh || !part.material) return;
+          const source = Array.isArray(part.material) ? part.material : [part.material];
+          const clones = source.map((material) => {
+            const clone = material.clone();
+            const baseOpacity = "opacity" in clone ? Number((clone as THREE.Material & { opacity: number }).opacity) : 1;
+            if ("transparent" in clone) {
+              const standard = clone as THREE.Material & { transparent: boolean; opacity: number; depthWrite: boolean };
+              standard.transparent = true;
+              standard.opacity = 0;
+              standard.depthWrite = false;
+            }
+            fadeMaterials.push({ material: clone, baseOpacity });
+            return clone;
+          });
+          part.material = Array.isArray(part.material) ? clones : clones[0];
+        });
+        mesh.visible = false;
+        list.push({ mesh, minX, maxX, minZ, maxZ, targetOpacity: 0, fadeMaterials });
       }
     }
   }
@@ -3068,21 +3233,159 @@ export class NightEngine {
   private cullFog() {
     const px = this.player.x;
     const pz = this.player.z;
-    const show = this.reach;
-    const hide = this.reach + 6;
+    const show = Math.max(8, this.reach - 7);
+    const hide = this.reach + 3;
     for (const id of ["tank", "city", "camp"] as const) {
       const list = this.props[id];
-      for (let i = 0; i < list.length; i++) {
-        const prop = list[i];
+      for (const prop of list) {
         const dx = px < prop.minX ? prop.minX - px : px > prop.maxX ? px - prop.maxX : 0;
         const dz = pz < prop.minZ ? prop.minZ - pz : pz > prop.maxZ ? pz - prop.maxZ : 0;
         const near = dx * dx + dz * dz;
-        if (prop.mesh.visible) {
-          if (near > hide * hide) prop.mesh.visible = false;
-        } else if (near <= show * show) {
+        // Start fading buildings in well before the hard fog edge; fade them out
+        // again only after they have moved safely behind it.
+        if (near <= show * show) {
+          prop.targetOpacity = 1;
+          prop.mesh.visible = true;
+        } else if (near >= hide * hide) {
+          prop.targetOpacity = 0;
           prop.mesh.visible = true;
         }
       }
+    }
+  }
+
+  private fadeAreaProps(dt: number) {
+    const fadeSpeed = 0.48; // seconds to dissolve through the fog, not pop in
+    for (const id of ["tank", "city", "camp"] as const) {
+      for (const prop of this.props[id]) {
+        const current = prop.fadeMaterials[0]?.material
+          ? Number((prop.fadeMaterials[0].material as THREE.Material & { opacity: number }).opacity) /
+            Math.max(0.001, prop.fadeMaterials[0].baseOpacity)
+          : (prop.mesh.visible ? 1 : 0);
+        const next = prop.targetOpacity > current
+          ? Math.min(prop.targetOpacity, current + dt / fadeSpeed)
+          : Math.max(prop.targetOpacity, current - dt / fadeSpeed);
+        for (const entry of prop.fadeMaterials) {
+          const material = entry.material as THREE.Material & { opacity: number; depthWrite: boolean };
+          material.opacity = entry.baseOpacity * next;
+          material.depthWrite = next >= 0.98 && entry.baseOpacity >= 0.999;
+        }
+        if (next <= 0.001 && prop.targetOpacity === 0) prop.mesh.visible = false;
+        else if (next > 0.001) prop.mesh.visible = true;
+      }
+    }
+  }
+
+  /**
+   * Soft moving street mist for the Katzenelnbogen chapter.
+   * Sprite count is deliberately small and each sprite uses one shared
+   * procedural texture to keep the effect inexpensive on mobile GPUs.
+   */
+  private buildAmbientMist() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+
+    context.clearRect(0, 0, 128, 128);
+    context.globalCompositeOperation = "lighter";
+    context.filter = "blur(9px)";
+    const clouds = [
+      [34, 46, 31, 18, 0.56],
+      [68, 34, 34, 20, 0.44],
+      [91, 67, 25, 22, 0.42],
+      [57, 82, 39, 19, 0.38],
+      [23, 91, 24, 17, 0.34],
+      [75, 105, 25, 13, 0.28],
+    ] as const;
+    for (const [x, y, rx, ry, alpha] of clouds) {
+      const gradient = context.createRadialGradient(x, y, 2, x, y, Math.max(rx, ry));
+      gradient.addColorStop(0, `rgba(255,255,255,${alpha})`);
+      gradient.addColorStop(0.48, `rgba(255,255,255,${alpha * 0.52})`);
+      gradient.addColorStop(1, "rgba(255,255,255,0)");
+      context.fillStyle = gradient;
+      context.beginPath();
+      context.ellipse(x, y, rx, ry, (x + y) * 0.013, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.filter = "none";
+    context.globalCompositeOperation = "source-over";
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = true;
+    this.ambientMistTexture = texture;
+
+    const count = MIST_COUNTS.ultra;
+    for (let i = 0; i < count; i++) {
+      const width = 4.2 + Math.random() * 4.8;
+      const depth = 1.35 + Math.random() * 1.7;
+      const opacity = 0.12 + Math.random() * 0.075;
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        color: 0xbfc8d2,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest: true,
+        fog: true,
+        blending: THREE.NormalBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.scale.set(width, depth, 1);
+      sprite.frustumCulled = false;
+      sprite.renderOrder = 0;
+      this.scene.add(sprite);
+
+      this.ambientMist.push({
+        sprite,
+        offsetX: (Math.random() - 0.5) * 21,
+        offsetZ: (Math.random() - 0.5) * 18,
+        height: 0.16 + Math.random() * 1.15,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.13 + Math.random() * 0.16,
+        drift: 0.55 + Math.random() * 1.25,
+        width,
+        depth,
+        opacity,
+      });
+    }
+    this.applyMistLevel(this.activeMistLevel);
+    this.updateAmbientMist(0);
+  }
+
+  private applyMistLevel(level: MistLevel) {
+    this.activeMistLevel = level;
+    const requested = MIST_COUNTS[level];
+    // Keep a useful mist presence even on mobile; low-memory devices cap
+    // the maximum number of active sprites rather than disabling the effect.
+    const active = this.performanceLocked ? Math.min(requested, 30) : requested;
+    this.ambientMist.forEach((mist, index) => {
+      const enabled = index < active;
+      mist.sprite.visible = enabled;
+      (mist.sprite.material as THREE.SpriteMaterial).opacity = enabled ? mist.opacity : 0;
+    });
+  }
+
+  private updateAmbientMist(dt: number) {
+    if (!this.ambientMist.length) return;
+    const px = this.player.x;
+    const py = this.player.y;
+    const pz = this.player.z;
+    for (const mist of this.ambientMist) {
+      const t = this.now * mist.speed + mist.phase;
+      const slowWave = Math.sin(t * 0.62);
+      mist.sprite.position.set(
+        px + mist.offsetX + Math.sin(t) * mist.drift + Math.sin(t * 0.43) * 0.34,
+        py + mist.height + slowWave * 0.12,
+        pz + mist.offsetZ + Math.cos(t * 0.78) * mist.drift * 0.72,
+      );
+      const swell = 1 + Math.sin(t * 0.54 + mist.phase) * 0.045;
+      mist.sprite.scale.set(mist.width * swell, mist.depth * (1 + slowWave * 0.04), 1);
+      (mist.sprite.material as THREE.SpriteMaterial).opacity = mist.opacity * (0.88 + (slowWave + 1) * 0.06);
     }
   }
 
@@ -3103,6 +3406,33 @@ export class NightEngine {
     snow.renderOrder = 1;
     this.scene.add(snow);
     this.snowSheet = snow;
+
+    // A small rolling pool of ground flakes is scattered around the player.
+    // Each flake gets an independent lifetime and fades only as it disappears.
+    this.groundFlakeGeometry = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 32; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        map: this.groundFlakeTexture,
+        color: 0xe7edf5,
+        transparent: true,
+        opacity: 0,
+        alphaTest: 0.025,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+        fog: false,
+      });
+      const flake = new THREE.Mesh(this.groundFlakeGeometry, material);
+      flake.rotation.x = -Math.PI / 2;
+      flake.visible = false;
+      flake.frustumCulled = false;
+      flake.renderOrder = 4;
+      this.scene.add(flake);
+      this.groundFlakes.push({ mesh: flake, life: 0, duration: 1.5 });
+    }
+
     for (let i = 0; i < 4; i++) {
       const mark = new THREE.Mesh(
         new THREE.PlaneGeometry(0.22, 0.48),
@@ -3122,6 +3452,69 @@ export class NightEngine {
       mark.renderOrder = 2;
       this.scene.add(mark);
       this.prints.push({ mesh: mark, life: 0 });
+    }
+  }
+
+  private snowGroundHeightAt(x: number, z: number): number | null {
+    if (!this.walkables.length) return null;
+    this.groundRaycaster.near = 0;
+    this.groundRaycaster.far = 38;
+    this.groundRaycaster.set(this.groundOrigin.set(x, this.player.y + 16, z), this.groundDown);
+    const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
+    for (const hit of hits) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal
+        .clone()
+        .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+        .normalize();
+      if (Math.abs(normal.y) < 0.58) continue;
+      if (hit.point.y > this.player.y + 7 || hit.point.y < this.player.y - 20) continue;
+      return hit.point.y;
+    }
+    return null;
+  }
+
+  private spawnGroundFlake() {
+    if (!this.groundFlakeTexture || !this.groundFlakes.length || !this.walkables.length) return;
+    const slot = this.groundFlakes.find((flake) => flake.life <= 0);
+    if (!slot) return;
+
+    // Sample all around Kiko, not only along his footprints. This also lays
+    // flakes over sidewalks, roads, plazas and other registered walkable mesh.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 3 + Math.random() * 14;
+      const x = this.player.x + Math.cos(angle) * distance;
+      const z = this.player.z + Math.sin(angle) * distance;
+      const y = this.snowGroundHeightAt(x, z);
+      if (y === null) continue;
+
+      slot.duration = 1 + Math.random();
+      slot.life = slot.duration;
+      slot.mesh.position.set(x, y + 0.035, z);
+      slot.mesh.rotation.set(-Math.PI / 2, Math.random() * Math.PI * 2, 0);
+      const size = 0.18 + Math.random() * 0.28;
+      slot.mesh.scale.set(size, size, 1);
+      (slot.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82;
+      slot.mesh.visible = true;
+      return;
+    }
+  }
+
+  private updateGroundFlakes(dt: number) {
+    this.groundFlakeSpawnAcc += dt;
+    while (this.groundFlakeSpawnAcc >= 0.13) {
+      this.groundFlakeSpawnAcc -= 0.13;
+      this.spawnGroundFlake();
+    }
+
+    for (const flake of this.groundFlakes) {
+      if (flake.life <= 0) continue;
+      flake.life = Math.max(0, flake.life - dt);
+      const fadeTime = 0.24;
+      const fade = flake.life < fadeTime ? flake.life / fadeTime : 1;
+      (flake.mesh.material as THREE.MeshBasicMaterial).opacity = fade * 0.82;
+      if (flake.life <= 0) flake.mesh.visible = false;
     }
   }
 
@@ -3185,8 +3578,10 @@ export class NightEngine {
         this.cullFog();
       }
     }
+    this.fadeAreaProps(dt);
     this.fadePrints(dt);
-    stepFeet(this.gait, dt);
+    this.updateGroundFlakes(dt);
+    stepFeet(this.gait, dt, () => this.footstepSurfaceAtPlayer());
     this.moveCustomer(dt);
     this.stepReaper(dt);
     this.updateReflection();
@@ -3248,6 +3643,7 @@ export class NightEngine {
       this.rain.geometry.setDrawRange(0, live);
       this.rain.geometry.attributes.position.needsUpdate = true;
     }
+    this.updateAmbientMist(dt);
     stepSmoke(dt, this.now);
     if (this.wayLight && !this.roadOpen) this.wayLight.intensity = 12 + Math.sin(this.now * 4) * 5;
     this.updateCamera(dt);

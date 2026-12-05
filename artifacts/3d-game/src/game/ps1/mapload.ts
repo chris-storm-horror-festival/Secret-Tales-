@@ -41,7 +41,10 @@ export type MapPack = {
 };
 
 const WALKABLE_SURFACE =
-  /road|straße|strasse|asphalt|fahrbahn|sidewalk|gehweg|boden|ground|plane|schnee|snow|floor|woodplank|stair|step|treppe|stufe|ramp|platform|podest/i;
+  /road|straße|strasse|asphalt|fahrbahn|sidewalk|gehweg|boden|ground|plane|grass|gras|wiese|schotter|gravel|parkplatz|snow|floor|woodplank|stair|step|treppe|stufe|ramp|platform|podest/i;
+const WALKABLE_MARKER = /\([^)]*(?:begehbar|begebar|beegbat)[^)]*\)/i;
+const COLLISION_MARKER = /\([^)]*(?:kollision|wand|grenze)[^)]*\)/i;
+const WALL_MARKER = /\([^)]*(?:wand|grenze)[^)]*\)/i;
 const STAIR_SURFACE = /stair|step|treppe|stufe|ramp/i;
 
 function materialsOf(obj: THREE.Object3D) {
@@ -195,6 +198,16 @@ export function prepareMap(root: THREE.Object3D): MapPack {
       mat.metalnessMap = null;
       mat.roughnessMap = null;
       mat.aoMap = null;
+      // These four Epilog materials use authored PNG/WebP cutouts. The source
+      // GLB left them in OPAQUE mode, which renders transparent texels as grey.
+      if (/^Material\.(?:003|004|007|008)$/.test(mat.name)) {
+        mat.transparent = true;
+        mat.alphaTest = 0.015;
+        mat.depthWrite = false;
+        mat.alphaToCoverage = false;
+        mat.side = THREE.DoubleSide;
+        mat.needsUpdate = true;
+      }
       if (!mat.map && mat.name.toLowerCase().includes("wood")) mat.color.set(0x8d5e38);
       if (mat.emissive) {
         if (mat.emissiveMap && !mat.map) {
@@ -286,7 +299,7 @@ export function prepareMap(root: THREE.Object3D): MapPack {
     const mesh = obj as THREE.Mesh;
     const name = mesh.name;
     const lower = name.toLowerCase();
-    if (/himmel|sky|markier|shadow|schatten|leaf|leaves|treeline|tree|trunk|plant|bush|grass|flower|cable|wire|background/.test(lower)) return;
+    if (/himmel|sky|markier|shadow|schatten|leaf|leaves|treeline|tree|trunk|plant|bush|flower|cable|wire|background/.test(lower)) return;
     const box = fastBox(mesh);
     if (!box || box.isEmpty()) return;
     const height = box.max.y - box.min.y;
@@ -301,9 +314,24 @@ export function prepareMap(root: THREE.Object3D): MapPack {
       occluders.push(mesh);
     }
     const lane = /road|straße|strasse|asphalt|fahrbahn/.test(lower);
-    const ground = WALKABLE_SURFACE.test(lower);
+    const taggedWalkable = WALKABLE_MARKER.test(name);
+    const taggedCollision = COLLISION_MARKER.test(name);
+    const taggedWall = WALL_MARKER.test(name);
+    const ground = taggedWalkable || WALKABLE_SURFACE.test(lower);
     if (ground) walkables.push(mesh);
+    if (taggedWall && !occluders.includes(mesh)) occluders.push(mesh);
     if (lane && height < 1.4 && shortSide <= 30) streets.push({ x: box.min.x, z: box.min.z, w: wide, d: deep });
+    // Parenthetical Blender labels are authoring instructions: Kollision,
+    // WAND and grenze always create solid blockers, even for invisible meshes.
+    if (taggedCollision) {
+      const wallBlocks = bakeWall(mesh);
+      if (wallBlocks.length) blocks.push(...wallBlocks);
+      else blocks.push(foot(box, Math.min(0.18, shortSide * 0.08)));
+      return;
+    }
+    // The visible 3D guardrail is rendered normally; its separate Kollision
+    // mesh supplies the solid barrier so the visual mesh cannot double-block.
+    if (/\(\s*3d\s+objekte\s*\)/i.test(name)) return;
     if (name === "Tankstelle" || (lower === "cube" && box.min.y > 2.2 && wide > 8)) {
       if (name === "Tankstelle") blocks.push(...bakeWall(mesh));
       roof = { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, y: box.max.y };

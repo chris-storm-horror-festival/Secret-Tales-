@@ -483,6 +483,14 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       standard.fog = true;
       if ("metalness" in standard) standard.metalness = 0;
       if ("roughness" in standard) standard.roughness = 1;
+      // Kiko's clothing atlas contains semi-transparent pixels at seams.
+      // Treat the clothing as a solid opaque surface so black holes/tears do
+      // not appear through the trousers in the PS1 renderer.
+      standard.transparent = false;
+      standard.opacity = 1;
+      standard.alphaTest = 0;
+      standard.depthWrite = true;
+      standard.side = THREE.DoubleSide;
       applyPs1(standard);
       if (standard.map) {
         standard.map.colorSpace = THREE.SRGBColorSpace;

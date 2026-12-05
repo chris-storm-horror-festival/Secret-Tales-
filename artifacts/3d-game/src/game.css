@@ -247,12 +247,6 @@
   text-align: center;
 }
 
-@media (max-aspect-ratio: 3/4) {
-  .game-stage {
-    width: 100vw;
-    height: 100svh;
-  }
-}
 
 @media (pointer: coarse), (max-width: 760px) {
   .mobile-controls {
@@ -345,7 +339,7 @@
 @media (max-width: 760px) {
   .ps1-menu-background {
     object-fit: cover;
-    object-position: center 42%;
+    object-position: center center;
   }
   .ps1-menu-scanlines { opacity: .1; }
 }
