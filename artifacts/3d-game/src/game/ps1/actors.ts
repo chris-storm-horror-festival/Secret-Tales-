@@ -540,15 +540,14 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
   // the Armature node. Do not rotate the GLB scene a second time here.
   model.updateWorldMatrix(true, true);
-  // The FBX imports the skinned mesh and armature with different local
-  // transforms. Measuring deformed mesh vertices here can read the wrong
-  // axis and shrink the final character to a tiny sliver. The 33 Mixamo bone
-  // positions provide the stable, world-space upright height for fitting.
-  const sourceRigBounds = getKikoRigBounds(model);
-  const measuredHeight = sourceRigBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.005) {
+  // Fit from the actual skinned OBJ surface. The source FBX has a 0.01
+  // armature/object unit scale, so bone bounds alone can hide a mesh that was
+  // accidentally shrunk during OBJ weight transfer.
+  const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
+  const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.25) {
     throw new Error(
-      `Kikos Mixamo-Rig hat keine gültige Körperhöhe (gemessen: ${measuredHeight.toFixed(5)} m).`
+      `Kikos originales OBJ-Mesh ist zu klein oder fehlt (Höhe: ${measuredHeight.toFixed(5)} m).`
     );
   }
   const height = measuredHeight;
@@ -580,33 +579,39 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // Verify the actual world-space bone height after applying the scale.
   // This catches a bad nested GLB scale before an invisible/tiny player is
   // allowed into the scene.
-  let fittedRigBounds = getKikoRigBounds(model);
-  let fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 0.5) {
+  let fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+  let fittedMeshHeight = fittedMeshBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(fittedMeshHeight) || fittedMeshHeight < 1.0) {
     throw new Error(
-      `Kikos skalierte Mixamo-Figur ist zu klein (Rig-Höhe: ${fittedRigHeight.toFixed(3)} m).`
+      `Kikos sichtbares OBJ-Mesh ist nach der Skalierung zu klein (Höhe: ${fittedMeshHeight.toFixed(3)} m).`
     );
   }
-  if (Math.abs(fittedRigHeight - fittedHeight) > 0.02) {
-    model.scale.multiplyScalar(fittedHeight / fittedRigHeight);
+  if (Math.abs(fittedMeshHeight - fittedHeight) > 0.02) {
+    model.scale.multiplyScalar(fittedHeight / fittedMeshHeight);
     model.updateWorldMatrix(true, true);
-    fittedRigBounds = getKikoRigBounds(model);
-    fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
+    fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+    fittedMeshHeight = fittedMeshBounds.getSize(new THREE.Vector3()).y;
   }
-  if (!Number.isFinite(fittedRigHeight) || Math.abs(fittedRigHeight - fittedHeight) > 0.05) {
+  if (!Number.isFinite(fittedMeshHeight) || Math.abs(fittedMeshHeight - fittedHeight) > 0.05) {
     throw new Error(
-      `Kikos endgültige Körperhöhe stimmt nicht (erwartet: ${fittedHeight.toFixed(2)} m, gemessen: ${fittedRigHeight.toFixed(2)} m).`
+      `Kikos endgültige Mesh-Höhe stimmt nicht (erwartet: ${fittedHeight.toFixed(2)} m, gemessen: ${fittedMeshHeight.toFixed(2)} m).`
     );
   }
-  console.info("[KIKO] Final fitted rig height", {
-    sourceHeight: Number(height.toFixed(5)),
+  const fittedRigBounds = getKikoRigBounds(model);
+  const fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 1.0) {
+    throw new Error(`Kikos Mixamo-Skelett ist nach der Skalierung zu klein (Höhe: ${fittedRigHeight.toFixed(3)} m).`);
+  }
+  console.info("[KIKO] Final fitted visible mesh", {
+    sourceMeshHeight: Number(height.toFixed(5)),
     modelScale: Number(model.scale.x.toFixed(3)),
-    finalHeight: Number(fittedRigHeight.toFixed(3)),
+    finalMeshHeight: Number(fittedMeshHeight.toFixed(3)),
+    rigHeight: Number(fittedRigHeight.toFixed(3)),
   });
 
-  // One static bind-pose alignment at load time; no per-frame foot offset.
-  if (!fittedRigBounds.isEmpty() && Number.isFinite(fittedRigBounds.min.y)) {
-    model.position.y -= fittedRigBounds.min.y;
+  // Align the actual shoe/mesh surface, not the shortened bone envelope.
+  if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
+    model.position.y -= fittedMeshBounds.min.y;
   }
   model.visible = true;
   model.updateMatrixWorld(true);
@@ -617,11 +622,17 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
 
+    if (!mesh.geometry.hasAttribute("uv")) {
+      throw new Error("Kikos originales OBJ hat keine UV-Koordinaten; Textur kann nicht dargestellt werden.");
+    }
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const gameMaterials = sourceMaterials.map((source) => {
       const gltfMaterial = source as THREE.MeshStandardMaterial;
+      if (!gltfMaterial.map) {
+        throw new Error(`Kikos GLB-Material "${gltfMaterial.name || "unnamed"}" enthält keine eingebettete Meshy-Textur.`);
+      }
       const material = new THREE.MeshLambertMaterial({
-        map: gltfMaterial.map ?? null,
+        map: gltfMaterial.map,
         color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
         vertexColors: mesh.geometry.hasAttribute("color"),
         flatShading: true,
@@ -644,6 +655,18 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       return material;
     });
     mesh.material = Array.isArray(mesh.material) ? gameMaterials : gameMaterials[0];
+  });
+
+  console.info("[KIKO] Embedded OBJ texture verified", {
+    texturedSkinnedMeshes: (() => {
+      let count = 0;
+      model.traverse((object) => {
+        const mesh = object as THREE.SkinnedMesh;
+        if (mesh.isSkinnedMesh && mesh.material) count += 1;
+      });
+      return count;
+    })(),
+    animations: [...mapped.keys()],
   });
 
   kikoTemplate = model;
