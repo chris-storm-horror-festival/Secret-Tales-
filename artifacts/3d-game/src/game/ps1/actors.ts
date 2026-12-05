@@ -10,9 +10,6 @@ export type Actor = {
   teeth: THREE.Group;
   spare: THREE.Group;
   body?: THREE.Object3D;
-  groundOffset?: THREE.Group;
-  groundFeet?: [THREE.Bone, THREE.Bone];
-  groundSoleOffset?: number;
   rig?: MariusRig;
   mixer?: THREE.AnimationMixer;
   actions?: Record<string, THREE.AnimationAction>;
@@ -417,43 +414,21 @@ function playGait(actor: Actor, name: string, scale: number) {
   if (!next) return;
   const previous = actor.clip?.split("@")[0];
   if (actor.clip === token && next.isRunning()) return;
-  if (previous && previous !== name && actions[previous]) actions[previous].fadeOut(0.12);
 
-  // Re-activate a clip if it was stopped/finished, but never reset a clip that
-  // is already running. This keeps looping Mixamo locomotion stable.
-  if (previous !== name || !next.isRunning()) {
-    next.reset();
-    next.enabled = true;
-    next.paused = false;
-    next.setEffectiveWeight(1);
-    next.fadeIn(0.12);
-    next.play();
+  if (previous && previous !== name && actions[previous]) {
+    actions[previous].fadeOut(0.08);
   }
-  next.timeScale = scale;
+  next.enabled = true;
+  next.paused = false;
+  next.setLoop(THREE.LoopRepeat, Infinity);
+  next.clampWhenFinished = false;
+  next.reset();
+  next.setEffectiveWeight(1);
+  next.setEffectiveTimeScale(scale);
+  next.fadeIn(0.08);
+  next.play();
   actor.clip = token;
   actor.clipScale = scale;
-}
-
-function alignKikoFootBonesToGround(actor: Actor) {
-  const offsetGroup = actor.groundOffset;
-  const feet = actor.groundFeet;
-  if (!offsetGroup || !feet || actor.groundSoleOffset === undefined) return;
-
-  // Work in the holder group's LOCAL coordinates. worldToLocal() on actor.root
-  // included the previous holder offset and caused an alternating +/- offset
-  // every frame (visible floor flicker and a sinking character).
-  actor.root.updateWorldMatrix(true, true);
-  const leftLocal = offsetGroup.worldToLocal(feet[0].getWorldPosition(new THREE.Vector3()));
-  const rightLocal = offsetGroup.worldToLocal(feet[1].getWorldPosition(new THREE.Vector3()));
-  const lowestFootJoint = Math.min(leftLocal.y, rightLocal.y);
-  const targetOffsetY = -lowestFootJoint - actor.groundSoleOffset;
-  if (!Number.isFinite(targetOffsetY)) return;
-
-  // Set an absolute offset, never add the previous correction again.
-  if (Math.abs(offsetGroup.position.y - targetOffsetY) > 0.0001) {
-    offsetGroup.position.y = targetOffsetY;
-    actor.root.updateWorldMatrix(true, true);
-  }
 }
 
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
@@ -462,7 +437,6 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
       if (actor.actions.die) playOnce(actor, "die");
       else if (actor.actions.idle) playGait(actor, "idle", 1);
       if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-      alignKikoFootBonesToGround(actor);
       return;
     }
 
@@ -495,7 +469,6 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
     if (name === "shove") playOnce(actor, "shove");
     else if (actor.actions[name]) playGait(actor, name, 1);
     if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-    alignKikoFootBonesToGround(actor);
     return;
   }
   if (gait === "shove") {
@@ -567,10 +540,15 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
   // the Armature node. Do not rotate the GLB scene a second time here.
   model.updateWorldMatrix(true, true);
-  const sourceRigBounds = getKikoRigBounds(model);
-  const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
-  const measuredHeight = sourceRigSize.y;
-  const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
+  // Fit from the actual skinned OBJ surface, not the Mixamo joint envelope.
+  // The armature's converted bind-pose height is shorter than the OBJ mesh in
+  // this FBX; fitting to bones made the body extend well below the floor.
+  const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
+  const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.001) {
+    throw new Error("Kikos originales OBJ-Mesh hat keine gültige Körperhöhe.");
+  }
+  const height = measuredHeight;
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
@@ -695,82 +673,43 @@ function makeKiko(): Actor {
   }
 
   const root = new THREE.Group();
-  const groundOffset = new THREE.Group();
-  groundOffset.name = "Kiko Animated Ground Offset";
-  groundOffset.add(body);
-  root.add(groundOffset);
+  root.add(body);
   const mixer = new THREE.AnimationMixer(body);
   const actions: Record<string, THREE.AnimationAction> = {};
   for (const clip of kikoClips) {
     const key = kikoActionKey(clip.name);
     if (!key) continue;
-    actions[key] = mixer.clipAction(clip);
-    if (key === "die") {
-      actions[key].setLoop(THREE.LoopOnce, 1);
-      actions[key].clampWhenFinished = true;
-    }
+    const action = mixer.clipAction(clip);
+    action.enabled = true;
+    action.clampWhenFinished = false;
+    action.setLoop(key === "die" ? THREE.LoopOnce : THREE.LoopRepeat, key === "die" ? 1 : Infinity);
+    if (key === "die") action.clampWhenFinished = true;
+    actions[key] = action;
   }
 
-  // All non-death locomotion clips loop; specifically keep the injured phone
-  // idle playing continuously while the call dialogue is open.
-  for (const [name, action] of Object.entries(actions)) {
-    if (name === "die") continue;
-    action.setLoop(THREE.LoopRepeat, Infinity);
-    action.clampWhenFinished = false;
-  }
-  const initialAction = actions.idle ?? actions.walk ?? actions.run;
+  const initialName = actions.idle ? "idle" : actions.walk ? "walk" : "run";
+  const initialAction = actions[initialName];
   if (initialAction) {
     initialAction.reset();
     initialAction.enabled = true;
     initialAction.paused = false;
     initialAction.setEffectiveWeight(1);
-    initialAction.setLoop(THREE.LoopRepeat, Infinity);
+    initialAction.setEffectiveTimeScale(1);
     initialAction.play();
   }
   mixer.update(0);
-
-  // Find the actual Mixamo foot joints once. Their small joint-to-sole offset
-  // is sampled from the original textured shoe mesh, then reused at runtime.
-  const bones: THREE.Bone[] = [];
-  body.traverse((object) => {
-    const bone = object as THREE.Bone;
-    if (bone.isBone) bones.push(bone);
-  });
-  const normalizeBoneName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const leftFoot = bones.find((bone) => /leftfoot/.test(normalizeBoneName(bone.name)));
-  const rightFoot = bones.find((bone) => /rightfoot/.test(normalizeBoneName(bone.name)));
-  let groundFeet: [THREE.Bone, THREE.Bone] | undefined;
-  let groundSoleOffset: number | undefined;
-  if (leftFoot && rightFoot) {
-    root.updateWorldMatrix(true, true);
-    const skinBounds = getKikoSkinnedMeshBounds(body);
-    const leftLocal = root.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
-    const rightLocal = root.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
-    const lowestJoint = Math.min(leftLocal.y, rightLocal.y);
-    if (!skinBounds.isEmpty() && Number.isFinite(skinBounds.min.y) && Number.isFinite(lowestJoint)) {
-      groundFeet = [leftFoot, rightFoot];
-      groundSoleOffset = skinBounds.min.y - lowestJoint;
-      groundOffset.position.y = -skinBounds.min.y;
-      root.updateWorldMatrix(true, true);
-    }
-  } else {
-    console.warn("[KIKO] Mixamo LeftFoot/RightFoot bones not found; keeping authored GLB floor position.");
-  }
 
   const empty = () => new THREE.Group();
   return {
     root,
     body,
-    groundOffset: groundFeet ? groundOffset : undefined,
-    groundFeet,
-    groundSoleOffset,
     arms: [empty(), empty()],
     legs: [empty(), empty()],
     teeth: empty(),
     spare: empty(),
     mixer,
     actions,
-    clip: initialAction ? `${kikoActionKey(initialAction.getClip().name) ?? "idle"}@1` : undefined,
+    clip: initialAction ? `${initialName}@1` : undefined,
     clipScale: 1,
   };
 }
