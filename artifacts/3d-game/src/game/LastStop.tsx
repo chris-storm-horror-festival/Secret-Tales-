@@ -508,9 +508,20 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
     let soundStarted = false;
     let soundAttempting = false;
-    const sound = new Audio(gameAsset("/audio/psx1-boot-ident.mp3"));
+    const mp3Url = gameAsset("/audio/psx1-boot-ident.mp3");
+    const wavUrl = gameAsset("/audio/psx1-boot-ident.wav");
+    const sound = new Audio(mp3Url);
+    let usingWavFallback = false;
     sound.preload = "auto";
-    sound.volume = 0.82;
+    sound.volume = 1;
+    sound.addEventListener("error", () => {
+      // If the browser cannot decode the MP3, try the normalized PCM WAV.
+      if (alive && !usingWavFallback) {
+        usingWavFallback = true;
+        sound.src = wavUrl;
+        sound.load();
+      }
+    });
     sound.load();
 
     const playBootSound = (fromUserGesture = false) => {
