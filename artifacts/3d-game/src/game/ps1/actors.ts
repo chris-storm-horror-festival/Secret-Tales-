@@ -727,24 +727,16 @@ function makeKiko(): Actor {
   let groundFeet: [THREE.Bone, THREE.Bone] | undefined;
   let groundSoleOffset: number | undefined;
   if (leftFoot && rightFoot) {
-    body.updateWorldMatrix(true, true);
+    root.updateWorldMatrix(true, true);
     const skinBounds = getKikoSkinnedMeshBounds(body);
-    const rootIdentity = new THREE.Group();
-    rootIdentity.add(groundOffset);
-    rootIdentity.updateWorldMatrix(true, true);
-    const leftLocal = rootIdentity.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
-    const rightLocal = rootIdentity.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
+    const leftLocal = root.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
+    const rightLocal = root.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
     const lowestJoint = Math.min(leftLocal.y, rightLocal.y);
     if (!skinBounds.isEmpty() && Number.isFinite(skinBounds.min.y) && Number.isFinite(lowestJoint)) {
       groundFeet = [leftFoot, rightFoot];
       groundSoleOffset = skinBounds.min.y - lowestJoint;
       groundOffset.position.y = -skinBounds.min.y;
-      rootIdentity.remove(groundOffset);
-      root.add(groundOffset);
       root.updateWorldMatrix(true, true);
-    } else {
-      rootIdentity.remove(groundOffset);
-      root.add(groundOffset);
     }
   } else {
     console.warn("[KIKO] Mixamo LeftFoot/RightFoot bones not found; keeping authored GLB floor position.");
