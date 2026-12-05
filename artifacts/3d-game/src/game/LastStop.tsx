@@ -811,6 +811,26 @@ export function LastStop() {
         image.onerror = () => resolve(null);
         image.src = gameAsset(path);
       });
+    const loadKikoTexture = async () => {
+      const image = await loadImage("/models/kiko-v5-albedo.jpg");
+      if (!image) {
+        console.warn("[KIKO] Standalone albedo not available; using embedded GLB texture");
+        return null;
+      }
+      const THREE = await import("three");
+      const texture = new THREE.Texture(image);
+      texture.flipY = false; // Match GLTFLoader's glTF UV convention.
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      console.info("[KIKO] Standalone original Meshy albedo loaded", {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
+      return texture;
+    };
     const loadBuffer = async (path: string, optional = false) => {
       const response = await fetch(gameAsset(path));
       if (!response.ok) {
@@ -950,8 +970,10 @@ export function LastStop() {
           await paint("Kiko v5 mit Mixamo-Animationen laden", 58);
           const character = await loadModel(loader, "/models/kiko-v5.glb", 60, 34);
           if (dead) return;
+          const kikoTexture = await loadKikoTexture();
+          if (dead) return;
           const mapPack = prepareEpilog(map.scene);
-          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight, kikoTexture ?? undefined);
           await paint("Epilog-Welt vorbereiten", 96);
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
@@ -971,8 +993,10 @@ export function LastStop() {
           await paint("Neue Kiko-Figur und Bewegungen laden", 54);
           const character = await loadModel(loader, "/models/kiko-v5.glb", 56, 36);
           if (dead) return;
+          const kikoTexture = await loadKikoTexture();
+          if (dead) return;
           const mapPack = prepareKatzenelnbogen(map.scene);
-          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight, kikoTexture ?? undefined);
           await paint("Welt wird vorbereitet", 96);
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
