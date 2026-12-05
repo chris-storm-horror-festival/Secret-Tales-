@@ -238,7 +238,7 @@ const MAJOR = [
 ];
 
 function hipTrack(clip: THREE.AnimationClip) {
-  return clip.tracks.find((item) => /(?:^|[.:_])Hips\\.position$/i.test(item.name));
+  return clip.tracks.find((item) => item.name.toLowerCase().endsWith("hips.position"));
 }
 
 type HipAxis = 0 | 1 | 2;
