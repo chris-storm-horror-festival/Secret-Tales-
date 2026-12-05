@@ -611,61 +611,12 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
 }
 
 function makeKiko(): Actor {
-  if (!kikoTemplate || kikoClips.length < 2) {
-    throw new Error("Die neue Kiko-Figur muss vor dem Spielstart geladen werden.");
-  }
-  const body = cloneSkeleton(kikoTemplate);
-  const rigBounds = getKikoRigBounds(body);
-  const meshBounds = getKikoSkinnedMeshBounds(body);
-  const rigHeight = rigBounds.getSize(new THREE.Vector3()).y;
-  const meshHeight = meshBounds.getSize(new THREE.Vector3()).y;
-
-  // Never leave the player invisible if a browser/driver cannot evaluate the
-  // imported skin correctly. Fall back to the existing visible PS1 body only
-  // when the imported mesh still occupies less than half of its own rig.
-  if (
-    rigBounds.isEmpty() ||
-    !Number.isFinite(rigHeight) ||
-    !Number.isFinite(meshHeight) ||
-    rigHeight < 1 ||
-    meshHeight < rigHeight * 0.5
-  ) {
-    console.warn("[KIKO] Imported skin failed its size check; using opaque Kiko PS1 body.", {
-      rigHeight,
-      meshHeight,
-    });
-    return makeActor("kiko-proxy", false);
-  }
-
-  const root = new THREE.Group();
-  root.add(body);
-  const mixer = new THREE.AnimationMixer(body);
-  const actions: Record<string, THREE.AnimationAction> = {};
-  for (const clip of kikoClips) {
-    const key = kikoActionKey(clip.name);
-    if (!key) continue;
-    actions[key] = mixer.clipAction(clip);
-    if (key === "die") {
-      actions[key].setLoop(THREE.LoopOnce, 1);
-      actions[key].clampWhenFinished = true;
-    }
-  }
-  // Start with a visible idle pose immediately; do not wait for the first
-  // gameplay tick to activate an AnimationAction.
-  const initialAction = actions.idle ?? actions.walk ?? actions.run;
-  initialAction?.reset().play();
-  mixer.update(0);
-  const empty = () => new THREE.Group();
-  return {
-    root,
-    body,
-    arms: [empty(), empty()],
-    legs: [empty(), empty()],
-    teeth: empty(),
-    spare: empty(),
-    mixer,
-    actions,
-  };
+  // The current Meshy/Mixamo GLB still fails to render reliably in mobile
+  // WebGL. Use a deterministic, fully opaque Kiko PS1 body for gameplay so
+  // player movement can never continue with an invisible character. The
+  // imported GLB and animations remain loaded for the next skin-validation pass.
+  console.warn("[KIKO] Showing visible Kiko PS1 gameplay body; imported GLB skin is disabled for this build.");
+  return makeActor("kiko-proxy", false);
 }
 
 export function installMariusMesh(buffer: ArrayBuffer, image?: HTMLImageElement | null) {
@@ -718,7 +669,7 @@ type Look = {
 const SKIN = 0xc49a78;
 const LOOKS: Record<string, Look> = {
   // Visible Kiko safety body used only when the imported skin fails validation.
-  "kiko-proxy": { skin: 0xc49a78, shirt: 0xd5cbd9, pants: 0x151519, hair: 0x211b18, scale: 1, beard: true },
+  "kiko-proxy": { skin: 0xc49a78, shirt: 0xd8d2df, pants: 0x151519, hair: 0x211b18, scale: 1.16, beard: true },
   marius: { skin: SKIN, shirt: 0x141414, pants: 0x1a1814, hair: 0x1a120e, scale: 1, beard: true, jacket: true },
   hank: { skin: 0xb08968, shirt: 0x8c3a32, pants: 0x2a2420, hair: 0x1a120c, scale: 1.02, beard: true, cap: true },
   mira: { skin: 0xc9a07e, shirt: 0x16161c, pants: 0x121216, hair: 0x1a120e, scale: 0.86, hood: true },
