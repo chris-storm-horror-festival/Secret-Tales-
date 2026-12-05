@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>PSX 1 · NEXA Boot Sequence</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width:100%; height:100%; margin:0; overflow:hidden; }
+    body {
+      background:#000; font-family:Arial, Helvetica, sans-serif;
+      user-select:none;
+    }
+    .screen {
+      position:fixed; inset:0; display:grid; place-items:center;
+      opacity:0; visibility:hidden; overflow:hidden;
+      transition:opacity 1700ms ease, visibility 0s linear 1700ms;
+    }
+    #psxScreen { background:#000; }
+    #nexaScreen { background:#fff; }
+    .screen.active {
+      opacity:1; visibility:visible;
+      transition:opacity 1700ms ease, visibility 0s;
+    }
+    .screen.exit {
+      opacity:0; visibility:hidden;
+      transition:opacity 1800ms ease, visibility 0s linear 1800ms;
+    }
+    .logo {
+      display:block; width:min(88vw, 1100px); max-height:82vh;
+      object-fit:contain; opacity:0;
+      clip-path:inset(0 0 0 100%);
+      transform:translateX(28px) scale(.985);
+      filter:blur(6px);
+      will-change:opacity, clip-path, transform, filter;
+    }
+    .active .logo {
+      animation:logoRevealRTL 2.6s cubic-bezier(.16,.72,.22,1) .12s both;
+    }
+    .exit .logo {
+      animation:logoWipeOutRTL 1.8s cubic-bezier(.62,.02,.82,.38) both;
+    }
+    @keyframes logoRevealRTL {
+      0% {
+        clip-path:inset(0 0 0 100%);
+        opacity:0;
+        transform:translateX(28px) scale(.985);
+        filter:blur(6px);
+      }
+      38% { opacity:.62; filter:blur(2.5px); }
+      100% {
+        clip-path:inset(0 0 0 0);
+        opacity:1;
+        transform:translateX(0) scale(1);
+        filter:blur(0);
+      }
+    }
+    @keyframes logoWipeOutRTL {
+      0% {
+        clip-path:inset(0 0 0 0);
+        opacity:1;
+        transform:translateX(0) scale(1);
+        filter:blur(0);
+      }
+      100% {
+        clip-path:inset(0 100% 0 0);
+        opacity:0;
+        transform:translateX(-12px) scale(1.015);
+        filter:blur(5px);
+      }
+    }
+    #nexaScreen .logo { width:min(66vw, 720px); max-height:84vh; }
+    #nexaScreen .logo { width:min(66vw, 720px); max-height:84vh; }
+    .boot-ui {
+      position:fixed; inset:0; display:grid; place-items:center;
+      background:#000; z-index:10; transition:opacity 650ms ease, visibility 650ms ease;
+    }
+    .boot-ui.hidden { opacity:0; visibility:hidden; }
+    .power {
+      border:1px solid rgba(255,255,255,.32); color:#ddd; background:rgba(255,255,255,.035);
+      padding:15px 25px; letter-spacing:.28em; font-size:11px; text-transform:uppercase;
+      cursor:pointer; transition:background .2s, border-color .2s, color .2s;
+    }
+    .power:hover { background:rgba(255,255,255,.12); border-color:#fff; color:#fff; }
+    .hint {
+      position:fixed; bottom:22px; left:0; right:0; text-align:center;
+      color:rgba(255,255,255,.35); font-size:10px; letter-spacing:.22em;
+      text-transform:uppercase; pointer-events:none;
+    }
+    #nexaScreen .hint { color:rgba(15,35,110,.38); }
+    .scanlines {
+      position:fixed; inset:0; z-index:3; pointer-events:none; opacity:.10;
+      background:repeating-linear-gradient(to bottom, transparent 0 3px, rgba(0,0,0,.24) 4px);
+      mix-blend-mode:soft-light;
+    }
+    @media (max-width:650px) {
+      .logo { width:94vw; max-height:72vh; }
+      #nexaScreen .logo { width:88vw; }
+      .hint { bottom:14px; font-size:9px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .screen, .logo, .boot-ui { transition-duration:1ms; animation-duration:1ms !important; animation-delay:0ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="psxScreen" class="screen">
+    <img class="logo" src="assets/psx1-play-system-1.webp" alt="PSX 1 – Play System 1">
+    <div class="hint">PLAY SYSTEM 1 · INITIALIZING</div>
+  </div>
+
+  <div id="nexaScreen" class="screen">
+    <img class="logo" src="assets/nexa-nostalgic-entertainment.webp" alt="NEXA Nostalgic Entertainment">
+    <div class="hint">NEXA · NOSTALGIC ENTERTAINMENT</div>
+  </div>
+
+  <div class="scanlines" aria-hidden="true"></div>
+  <div id="bootUi" class="boot-ui">
+    <button id="powerButton" class="power" type="button">Power on · Start system</button>
+  </div>
+
+  <script>
+    (() => {
+      const psx = document.getElementById('psxScreen');
+      const nexa = document.getElementById('nexaScreen');
+      const ui = document.getElementById('bootUi');
+      const power = document.getElementById('powerButton');
+      let running = false;
+
+      // One original short boot ident, played once during the PSX reveal.
+      const bootSound = new Audio('assets/psx1-boot-ident.wav');
+      bootSound.preload = 'auto';
+      bootSound.volume = 0.82;
+
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+      async function startSequence() {
+        if (running) return;
+        running = true;
+        power.disabled = true;
+        ui.classList.add('hidden');
+
+        // PSX 1: slow right-to-left reveal, short hold, then right-to-left wipe-out.
+        await wait(250);
+        psx.classList.add('active');
+        bootSound.currentTime = 0;
+        bootSound.play().catch(() => {});
+        await wait(4000);
+        psx.classList.add('exit');
+        await wait(1850);
+        psx.classList.remove('active', 'exit');
+
+        // NEXA: same calm wipe treatment on white, then it clears away.
+        await wait(400);
+        nexa.classList.add('active');
+        await wait(4000);
+        nexa.classList.add('exit');
+        await wait(1850);
+        nexa.classList.remove('active', 'exit');
+
+        // Leave a clean black frame for the game/menu handoff.
+        document.body.style.background = '#000';
+      }
+
+      power.addEventListener('click', startSequence);
+      document.addEventListener('keydown', e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !running) startSequence();
+        if (e.key.toLowerCase() === 'r') location.reload();
+      });
+    })();
+  </script>
+</body>
+</html>
