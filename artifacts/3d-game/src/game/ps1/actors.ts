@@ -531,10 +531,8 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
-  // The exported Blender armature carries a +90 degree X rotation while the
-  // Mixamo skeleton's long axis is local Y. Cancel that object-space rotation
-  // so Kiko stands upright in the game's Y-up Three.js world.
-  model.rotation.x -= Math.PI / 2;
+  // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
+  // the Armature node. Do not rotate the GLB scene a second time here.
   model.updateWorldMatrix(true, true);
   const sourceRigBounds = getKikoRigBounds(model);
   const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
@@ -611,12 +609,78 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
 }
 
 function makeKiko(): Actor {
-  // The current Meshy/Mixamo GLB still fails to render reliably in mobile
-  // WebGL. Use a deterministic, fully opaque Kiko PS1 body for gameplay so
-  // player movement can never continue with an invisible character. The
-  // imported GLB and animations remain loaded for the next skin-validation pass.
-  console.warn("[KIKO] Showing visible Kiko PS1 gameplay body; imported GLB skin is disabled for this build.");
-  return makeActor("kiko-proxy", false);
+  if (!kikoTemplate || kikoClips.length < 2) {
+    throw new Error("Die neue Kiko-Figur muss vor dem Spielstart geladen werden.");
+  }
+
+  const body = cloneSkeleton(kikoTemplate);
+  body.updateWorldMatrix(true, true);
+  const rigBounds = getKikoRigBounds(body);
+  const meshBounds = getKikoSkinnedMeshBounds(body);
+  const rigHeight = rigBounds.getSize(new THREE.Vector3()).y;
+  const meshSize = meshBounds.getSize(new THREE.Vector3());
+  const meshHeight = meshSize.y;
+  console.info("[KIKO] Runtime model bounds", {
+    rigHeight: Number(rigHeight.toFixed(3)),
+    meshHeight: Number(meshHeight.toFixed(3)),
+    meshWidth: Number(meshSize.x.toFixed(3)),
+    meshDepth: Number(meshSize.z.toFixed(3)),
+    texture: body.getObjectByProperty("isMesh", true) !== undefined,
+  });
+
+  // Keep the textured Mixamo GLB only when its deformed vertices occupy the
+  // same upright volume as its skeleton. Otherwise use the opaque Kiko body
+  // rather than spawning an invisible player.
+  if (
+    rigBounds.isEmpty() ||
+    !Number.isFinite(rigHeight) ||
+    !Number.isFinite(meshHeight) ||
+    rigHeight < 1.8 ||
+    meshHeight < rigHeight * 0.55
+  ) {
+    console.warn("[KIKO] GLB skin bounds are invalid; using visible Kiko PS1 body.", {
+      rigHeight,
+      meshHeight,
+    });
+    return makeActor("kiko-proxy", false);
+  }
+
+  body.visible = true;
+  body.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.visible = true;
+    mesh.frustumCulled = false;
+  });
+
+  const root = new THREE.Group();
+  root.add(body);
+  const mixer = new THREE.AnimationMixer(body);
+  const actions: Record<string, THREE.AnimationAction> = {};
+  for (const clip of kikoClips) {
+    const key = kikoActionKey(clip.name);
+    if (!key) continue;
+    actions[key] = mixer.clipAction(clip);
+    if (key === "die") {
+      actions[key].setLoop(THREE.LoopOnce, 1);
+      actions[key].clampWhenFinished = true;
+    }
+  }
+
+  const initialAction = actions.idle ?? actions.walk ?? actions.run;
+  initialAction?.reset().play();
+  mixer.update(0);
+  const empty = () => new THREE.Group();
+  return {
+    root,
+    body,
+    arms: [empty(), empty()],
+    legs: [empty(), empty()],
+    teeth: empty(),
+    spare: empty(),
+    mixer,
+    actions,
+  };
 }
 
 export function installMariusMesh(buffer: ArrayBuffer, image?: HTMLImageElement | null) {
