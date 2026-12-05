@@ -1016,9 +1016,22 @@ function makeKiko(): Actor {
   body.updateWorldMatrix(true, true);
   const idleBounds = getKikoDeformedMeshBounds(body);
   const idleFootY = idleBounds.min.y;
-  if (!Number.isFinite(idleFootY) || idleBounds.isEmpty() || Math.abs(idleFootY) > 0.6) {
+  const idleHeight = idleBounds.getSize(new THREE.Vector3()).y;
+  // Some Mixamo idle exports contain a large initial Hips translation even
+  // though the bind-pose mesh was already floor-aligned. Permit a correction
+  // proportional to the measured character height, but still reject offsets
+  // that are implausible for this 2.2 m character or malformed skin bounds.
+  const maxIdleGroundCorrection = Math.max(0.75, meshHeight * 0.7);
+  if (
+    !Number.isFinite(idleFootY) ||
+    idleBounds.isEmpty() ||
+    !Number.isFinite(idleHeight) ||
+    idleHeight < 1.0 ||
+    idleHeight > Math.max(3.3, meshHeight * 1.35) ||
+    Math.abs(idleFootY) > maxIdleGroundCorrection
+  ) {
     throw new Error(
-      `Kikos Idle-Pose hat keine gültige Fußhöhe (Unterkante: ${idleFootY.toFixed(3)} m).`
+      `Kikos Idle-Pose hat keine gültige Fußhöhe (Unterkante: ${idleFootY.toFixed(3)} m, Höhe: ${idleHeight.toFixed(3)} m, erlaubte Korrektur: ${maxIdleGroundCorrection.toFixed(3)} m).`
     );
   }
   body.position.y -= idleFootY;
