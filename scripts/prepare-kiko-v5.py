@@ -897,7 +897,10 @@ def main():
         "export_jpeg_quality": 88,
         "export_cameras": False,
         "export_lights": False,
-        "export_apply": True,
+        # Keep the 0.01 FBX armature transform on the Armature node.
+        # Applying it to both the skinned vertices and the parent node makes
+        # the visible OBJ skin 100x too small while the bones stay full-size.
+        "export_apply": False,
     }
     export_options = {
         key: value for key, value in requested_export.items()
