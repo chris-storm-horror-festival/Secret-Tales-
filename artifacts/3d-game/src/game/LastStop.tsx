@@ -495,7 +495,8 @@ function PauseMenu({
 
 function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
   const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit">("psx-enter");
-  const [soundBlocked, setSoundBlocked] = useState(false);
+  const [soundStartedUi, setSoundStartedUi] = useState(false);
+  const playSoundRef = useRef<(() => void) | null>(null);
   const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
@@ -507,7 +508,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
     let soundStarted = false;
     let soundAttempting = false;
-    const sound = new Audio(gameAsset("/images/psx1-boot-ident.wav"));
+    const sound = new Audio(gameAsset("/audio/psx1-boot-ident.mp3"));
     sound.preload = "auto";
     sound.volume = 0.82;
     sound.load();
@@ -517,7 +518,10 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
       // A user gesture must be allowed to retry even while an autoplay
       // rejection is still settling.
       if (soundAttempting && !fromUserGesture) return;
-      if (fromUserGesture) soundAttempting = false;
+      if (fromUserGesture && soundAttempting) {
+        sound.pause();
+        soundAttempting = false;
+      }
       soundAttempting = true;
       try {
         sound.currentTime = 0;
@@ -529,12 +533,12 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
         attempt.then(() => {
           soundStarted = true;
           soundAttempting = false;
-          if (alive) setSoundBlocked(false);
+          if (alive) setSoundStartedUi(true);
         }).catch(() => {
           soundAttempting = false;
           // Audible autoplay is restricted by some browsers. The same sound
           // is retried synchronously on the first click, tap or key press.
-          if (alive) setSoundBlocked(true);
+          if (alive) setSoundStartedUi(false);
         });
       } else {
         soundStarted = true;
@@ -543,8 +547,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     };
 
     const unlockDuringBoot = () => playBootSound(true);
-    window.addEventListener("pointerdown", unlockDuringBoot, true);
-    window.addEventListener("touchstart", unlockDuringBoot, { capture: true, passive: true });
+    playSoundRef.current = unlockDuringBoot;
     window.addEventListener("keydown", unlockDuringBoot, true);
 
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -586,8 +589,7 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
       sound.pause();
       sound.removeAttribute("src");
       sound.load();
-      window.removeEventListener("pointerdown", unlockDuringBoot, true);
-      window.removeEventListener("touchstart", unlockDuringBoot, true);
+      playSoundRef.current = null;
       window.removeEventListener("keydown", unlockDuringBoot, true);
     };
   }, []);
@@ -604,8 +606,15 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             className="brand-boot-logo brand-boot-logo-psx"
             draggable={false}
           />
-          {soundBlocked && stage === "psx-enter" ? (
-            <p className="brand-boot-sound-hint">KLICKEN ODER TASTE DRÜCKEN · TON AKTIVIEREN</p>
+          {!soundStartedUi && stage === "psx-enter" ? (
+            <button
+              type="button"
+              className="brand-boot-sound-hint"
+              onClick={() => playSoundRef.current?.()}
+              aria-label="Boot-Sound starten"
+            >
+              SOUND STARTEN
+            </button>
           ) : null}
         </div>
       ) : nexaVisible ? (
