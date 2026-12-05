@@ -513,19 +513,11 @@ function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
   // Measure bone origins in the top-level bone-container's local coordinates,
   // then restore the outer model scale and remap that container's up axis to
   // game Y. The skinned mesh and its texture are not modified.
-  let boneContainer: THREE.Object3D = model;
-  const firstRootBone = bones.find((bone) => {
-    let parent = bone.parent;
-    while (parent && parent !== model && (parent as THREE.Bone).isBone) parent = parent.parent;
-    return parent !== null;
-  });
-  if (firstRootBone?.parent) {
-    let parent: THREE.Object3D = firstRootBone.parent;
-    while (parent.parent && parent.parent !== model && !(parent.parent as THREE.Bone).isBone) {
-      parent = parent.parent;
-    }
-    boneContainer = parent;
-  }
+  // Use the actual top of the joint hierarchy (Hips), then its non-bone
+  // parent (Armature). Do not use the first bone in GLB node order: that is
+  // often a finger/head tip and would produce the wrong inverse transform.
+  const rootBone = bones.find((bone) => !(bone.parent as THREE.Bone | null)?.isBone);
+  const boneContainer: THREE.Object3D = rootBone?.parent ?? model;
 
   boneContainer.updateWorldMatrix(true, false);
   const inverseContainer = boneContainer.matrixWorld.clone().invert();
