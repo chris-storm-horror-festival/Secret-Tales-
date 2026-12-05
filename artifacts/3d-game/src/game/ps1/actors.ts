@@ -487,13 +487,8 @@ function kikoActionKey(name: string): string | null {
   return null;
 }
 
-function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
-  // Read the actual bind-pose vertex positions. SkinnedMesh.computeBoundingBox()
-  // is not reliable for every freshly parsed GLB, especially before its first
-  // skeleton update, so do not depend on BufferGeometry.boundingBox here.
+function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
   model.updateWorldMatrix(true, true);
-  // Calculate the actual skinned bind-pose, not just the un-deformed source
-  // positions. Mixamo vertices are stored in armature space in some FBX exports.
   model.traverse((object) => {
     const skinned = object as THREE.SkinnedMesh;
     if (skinned.isSkinnedMesh) skinned.skeleton.update();
@@ -501,78 +496,91 @@ function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
 
   const bounds = new THREE.Box3();
   const point = new THREE.Vector3();
-  let vertexCount = 0;
-
-  model.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry) return;
-    const position = mesh.geometry.getAttribute("position");
-    if (!position || position.count === 0) return;
-
-    for (let index = 0; index < position.count; index += 1) {
-      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
-        (mesh as THREE.SkinnedMesh).getVertexPosition(index, point);
-      } else {
-        point.fromBufferAttribute(position, index);
-      }
-      point.applyMatrix4(mesh.matrixWorld);
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) continue;
-      bounds.expandByPoint(point);
-      vertexCount += 1;
-    }
-  });
-
-  const geometryHeight = bounds.getSize(new THREE.Vector3()).y;
-  // Do not impose a metre-sized minimum here: some FBX exports carry a 0.01
-  // armature object scale, so valid source-space mesh bounds can be centimetres.
-  if (vertexCount > 0 && !bounds.isEmpty() && Number.isFinite(geometryHeight) && geometryHeight > 0.001) {
-    // When the source mesh is still tiny relative to the rig, use the rig's
-    // full height below instead of magnifying an incomplete bind-pose AABB.
-    const measuredBoneBounds = new THREE.Box3();
-    const measuredBonePoint = new THREE.Vector3();
-    model.traverse((object) => {
-      const bone = object as THREE.Bone;
-      if (!bone.isBone) return;
-      bone.getWorldPosition(measuredBonePoint);
-      measuredBoneBounds.expandByPoint(measuredBonePoint);
-    });
-    const rigHeight = measuredBoneBounds.getSize(new THREE.Vector3()).y;
-    if (!Number.isFinite(rigHeight) || rigHeight <= 0.001 || geometryHeight >= rigHeight * 0.35) {
-      return bounds;
-    }
-  }
-
-  // Fallback for exporters that encode the skinned mesh around the origin but
-  // leave the usable dimensions on the Mixamo armature instead of mesh vertices.
-  const boneBounds = new THREE.Box3();
-  const bonePosition = new THREE.Vector3();
   let boneCount = 0;
   model.traverse((object) => {
     const bone = object as THREE.Bone;
     if (!bone.isBone) return;
-    bone.getWorldPosition(bonePosition);
-    if (!Number.isFinite(bonePosition.x) || !Number.isFinite(bonePosition.y) || !Number.isFinite(bonePosition.z)) return;
-    boneBounds.expandByPoint(bonePosition);
+    bone.getWorldPosition(point);
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return;
+    bounds.expandByPoint(point);
     boneCount += 1;
   });
 
-  const boneHeight = boneBounds.getSize(new THREE.Vector3()).y;
-  if (boneCount > 1 && !boneBounds.isEmpty() && Number.isFinite(boneHeight) && boneHeight > 0.001) {
-    return boneBounds;
-  }
+  return boneCount > 1 ? bounds : new THREE.Box3();
+}
 
-  // The Kiko V5 build job validates a real skinned mesh and 33-bone rig before
-  // publishing. Keep the game startable if a browser returns incomplete bounds;
-  // 1.8 m is a safe source-space fallback, then normal target-height fitting applies.
-  return new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1.8, 0));
+function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
+  // The actual published GLB has a valid texture and one SkinnedMesh, but its
+  // POSITION accessor is roughly 100x smaller than the Mixamo joint envelope.
+  // Expand mesh vertices in mesh-local space around the rig centre so the
+  // skinned geometry occupies the same physical volume as the bones.
+  model.updateWorldMatrix(true, true);
+  const rigSize = rigBounds.getSize(new THREE.Vector3());
+  const rigMaxDimension = Math.max(rigSize.x, rigSize.y, rigSize.z);
+  if (!Number.isFinite(rigMaxDimension) || rigMaxDimension < 0.001) return;
+
+  const rigCenter = rigBounds.getCenter(new THREE.Vector3());
+  const inverseWorld = new THREE.Matrix4();
+  const centerLocal = new THREE.Vector3();
+  const meshBounds = new THREE.Box3();
+  const meshSize = new THREE.Vector3();
+  let adjustedMeshes = 0;
+
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
+    const geometry = mesh.geometry;
+    const position = geometry.getAttribute("position");
+    if (!position || position.count === 0) return;
+
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox) return;
+    meshBounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+    if (meshBounds.isEmpty()) return;
+    meshBounds.getSize(meshSize);
+    const meshMaxDimension = Math.max(meshSize.x, meshSize.y, meshSize.z);
+    if (!Number.isFinite(meshMaxDimension) || meshMaxDimension < 0.000001) return;
+
+    const ratio = rigMaxDimension / meshMaxDimension;
+    // Only correct a clear unit/export mismatch. Normal rigs should stay untouched.
+    if (!Number.isFinite(ratio) || ratio < 5 || ratio > 500) return;
+
+    mesh.geometry = geometry.clone();
+    const fittedGeometry = mesh.geometry;
+    const fittedPosition = fittedGeometry.getAttribute("position");
+    inverseWorld.copy(mesh.matrixWorld).invert();
+    centerLocal.copy(rigCenter).applyMatrix4(inverseWorld);
+
+    for (let index = 0; index < fittedPosition.count; index += 1) {
+      fittedPosition.setXYZ(
+        index,
+        centerLocal.x + (fittedPosition.getX(index) - centerLocal.x) * ratio,
+        centerLocal.y + (fittedPosition.getY(index) - centerLocal.y) * ratio,
+        centerLocal.z + (fittedPosition.getZ(index) - centerLocal.z) * ratio,
+      );
+    }
+    fittedPosition.needsUpdate = true;
+    fittedGeometry.computeBoundingBox();
+    fittedGeometry.computeBoundingSphere();
+    adjustedMeshes += 1;
+    console.info("[KIKO] Mesh-to-rig scale correction", {
+      ratio: Number(ratio.toFixed(2)),
+      rigSize: rigSize.toArray().map((value) => Number(value.toFixed(4))),
+      meshSizeBefore: meshSize.toArray().map((value) => Number(value.toFixed(6))),
+    });
+  });
+
+  if (adjustedMeshes === 0) {
+    console.info("[KIKO] Mesh-to-rig correction not needed; no extreme size mismatch found.");
+  }
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
-  const restBounds = getKikoRestBounds(model);
-  const measuredHeight = restBounds.getSize(new THREE.Vector3()).y;
-  // The GLB armature may still carry the source FBX's 0.01 object scale.
-  // Centimetre-sized bounds are valid inputs for fitting to the in-game height.
+  const sourceRigBounds = getKikoRigBounds(model);
+  const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
+  const measuredHeight = sourceRigSize.y;
   const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
+  normalizeKikoMeshToRig(model, sourceRigBounds);
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
@@ -596,8 +604,11 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     ? targetHeight
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
-  const bounds = getKikoRestBounds(model);
-  model.position.y -= bounds.min.y;
+  model.updateWorldMatrix(true, true);
+  const fittedRigBounds = getKikoRigBounds(model);
+  if (!fittedRigBounds.isEmpty()) {
+    model.position.y -= fittedRigBounds.min.y;
+  }
   model.visible = true;
   model.updateMatrixWorld(true);
   model.traverse((object) => {
