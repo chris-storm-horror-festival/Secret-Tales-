@@ -562,9 +562,12 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
-  const fittedRigBounds = getKikoRigBounds(model);
-  if (!fittedRigBounds.isEmpty()) {
-    model.position.y -= fittedRigBounds.min.y;
+  // Align the rendered skin—not the skeleton's lowest bone—to the floor.
+  // Mixamo rigs can keep the foot bones above the actual sole vertices, which
+  // made Kiko visibly hover when we used the rig bounds here.
+  const fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+  if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
+    model.position.y -= fittedMeshBounds.min.y;
   }
   model.visible = true;
   model.updateMatrixWorld(true);
@@ -902,7 +905,7 @@ function walkFrame(phase: number) {
   return o as typeof a;
 }
 
-export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "shove" | "die";
+export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "hurt" | "shove" | "die";
 
 export function gaitPose(actor: Actor, gait: Gait, phase: number) {
   const rig = actor.rig;
