@@ -459,6 +459,49 @@
 
 
 /* PSX 1 → NEXA startup cards: slow right-to-left wipe, before the game intro. */
+.boot-start-screen {
+  z-index: 210;
+  background:
+    radial-gradient(ellipse at center, rgba(42, 42, 42, .48) 0%, rgba(0, 0, 0, .98) 66%),
+    #000;
+  color: #eee8df;
+}
+.boot-start-mark {
+  color: rgba(235, 230, 220, .8);
+  font: 700 clamp(20px, 4vw, 36px)/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .3em;
+  text-shadow: 0 0 18px rgba(255,255,255,.2);
+}
+.boot-start-button {
+  min-width: min(76vw, 340px);
+  padding: 18px 26px;
+  border: 1px solid rgba(235, 230, 220, .76);
+  background: linear-gradient(180deg, rgba(40,40,40,.96), rgba(8,8,8,.98));
+  color: #f5eee4;
+  font: 700 clamp(15px, 2.4vw, 19px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .2em;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.05), 0 0 28px rgba(255,255,255,.08), inset 0 1px rgba(255,255,255,.12);
+  transition: background .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+.boot-start-button:hover,
+.boot-start-button:focus-visible {
+  background: linear-gradient(180deg, #393939, #111);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.18), 0 0 36px rgba(255,255,255,.18), inset 0 1px rgba(255,255,255,.18);
+  outline: none;
+  transform: scale(1.025);
+}
+.boot-start-hint {
+  margin: 0;
+  color: rgba(232, 224, 214, .55);
+  font: 9px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .14em;
+}
+@media (max-width: 650px) {
+  .boot-start-button { min-width: min(84vw, 300px); padding: 16px 18px; letter-spacing: .14em; }
+  .boot-start-hint { font-size: 8px; }
+}
+
 .brand-boot-overlay {
   position: absolute;
   inset: 0;
