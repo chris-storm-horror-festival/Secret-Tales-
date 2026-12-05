@@ -913,6 +913,53 @@ def main():
     log(f"GLB animations ({len(animation_names)}): {animation_names}")
     validate_glb_animations(OUTPUT, gltf)
 
+    # The character must ship with the original Meshy albedo embedded in this
+    # GLB. A PNG/JPEG merely sitting next to the Blender sources is not enough.
+    images = gltf.get("images", [])
+    textures = gltf.get("textures", [])
+    materials = gltf.get("materials", [])
+    textured_materials = [
+        material for material in materials
+        if material.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index") is not None
+    ]
+    if not images or not textures or not textured_materials:
+        raise RuntimeError(
+            "Kiko GLB has no embedded Meshy base-colour texture: "
+            f"images={len(images)}, textures={len(textures)}, textured_materials={len(textured_materials)}"
+        )
+    for image in images:
+        view_index = image.get("bufferView")
+        if view_index is None:
+            raise RuntimeError(f"Kiko texture {image.get('name', '<unnamed>')} is not embedded in the GLB")
+        if gltf["bufferViews"][view_index].get("byteLength", 0) <= 1024:
+            raise RuntimeError(f"Kiko texture {image.get('name', '<unnamed>')} is empty or truncated")
+    for mesh in gltf.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            if "TEXCOORD_0" not in primitive.get("attributes", {}):
+                raise RuntimeError("Kiko skinned mesh has no TEXCOORD_0; the Meshy texture cannot map to the OBJ")
+
+    position_spans = []
+    for mesh in gltf.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            position_accessor = gltf["accessors"][primitive["attributes"]["POSITION"]]
+            minimum = position_accessor.get("min")
+            maximum = position_accessor.get("max")
+            if minimum and maximum:
+                spans = [maximum[i] - minimum[i] for i in range(3)]
+                position_spans.append(max(spans))
+    largest_mesh_span = max(position_spans, default=0.0)
+    if largest_mesh_span < 1.0:
+        raise RuntimeError(
+            f"Kiko visible OBJ geometry is too small in GLB ({largest_mesh_span:.5f} local units); "
+            "refusing to publish an invisible character"
+        )
+
+    log(
+        f"GLB texture verified: embedded images={len(images)}, "
+        f"textures={len(textures)}, textured materials={len(textured_materials)}, "
+        f"largest OBJ span={largest_mesh_span:.3f}"
+    )
+
     normalized = [name.lower() for name in animation_names]
     required = [
         "idle",
