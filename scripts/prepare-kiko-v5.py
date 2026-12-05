@@ -520,6 +520,9 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
+    new_data = obj_mesh.data.copy()
+    new_data.name = "Kiko Original OBJ Geometry"
+
     # The OBJ and the FBX skin can have different object transforms and
     # coordinate bases even when their topology/index order is identical.
     # A bounding-box fit to bone endpoints is not a valid skin registration:
