@@ -763,16 +763,37 @@ def read_glb_chunks(path: Path):
     return gltf, binary
 
 
-def compensate_glb_armature_scale_on_positions(path: Path):
-    """Restore the 0.01 FBX skin scale without rotating mesh-local vertices.
+def rotate_gltf_vector(vector, rotation, inverse=False):
+    """Rotate a vector by a glTF [x, y, z, w] quaternion."""
+    x, y, z, w = (float(value) for value in rotation)
+    length = math.sqrt(x * x + y * y + z * z + w * w)
+    if length <= 1e-8:
+        raise RuntimeError("Kiko Armature node has an invalid zero-length rotation")
+    x, y, z, w = x / length, y / length, z / length, w / length
+    if inverse:
+        x, y, z = -x, -y, -z
 
-    The Blender glTF exporter already writes the skinned mesh and inverse-bind
-    matrices in a matched local basis. Rotating POSITION after export but
-    leaving inverseBindMatrices untouched breaks that bind-space relationship
-    and collapses the visible skinned mesh when Three.js evaluates the rig.
-    Keep the exported mesh basis and compensate only the duplicated 0.01
-    POSITION scale. Normals, UVs, joints, weights and inverse bind matrices
-    remain exactly as exported.
+    vx, vy, vz = vector
+    tx = 2.0 * (y * vz - z * vy)
+    ty = 2.0 * (z * vx - x * vz)
+    tz = 2.0 * (x * vy - y * vx)
+    return (
+        vx + w * tx + y * tz - z * ty,
+        vy + w * ty + z * tx - x * tz,
+        vz + w * tz + x * ty - y * tx,
+    )
+
+
+def compensate_glb_armature_scale_on_positions(path: Path):
+    """Put the FBX mesh into the Armature's local Y-up skin basis.
+
+    The FBX Armature object is exported with a +90 degree X rotation and a
+    0.01 scale, while the Hips rest basis is counter-rotated by -90 degrees.
+    The skeleton is therefore Y-up in the game but the sibling mesh would be
+    left Z-up. Rotate POSITION/NORMAL into the Armature's local basis, then
+    undo the duplicated 0.01 POSITION scale. Inverse-bind matrices and all
+    joint weights remain unchanged; this is a mesh-basis conversion, not a
+    skeleton retarget.
     """
     data = path.read_bytes()
     if len(data) < 28:
@@ -798,14 +819,15 @@ def compensate_glb_armature_scale_on_positions(path: Path):
             parents[child_index] = parent_index
 
     scaled_accessors = set()
+    rotated_normal_accessors = set()
     reports = []
     for node_index, node in enumerate(gltf.get("nodes", [])):
         if "skin" not in node or "mesh" not in node:
             continue
         ancestor = parents.get(node_index)
         armature_scale = None
-        armature_name = "unknown"
         armature_rotation = [0.0, 0.0, 0.0, 1.0]
+        armature_name = "unknown"
         while ancestor is not None:
             parent_node = gltf["nodes"][ancestor]
             scale = parent_node.get("scale", [1.0, 1.0, 1.0])
@@ -826,33 +848,77 @@ def compensate_glb_armature_scale_on_positions(path: Path):
         if not 10.0 <= factor <= 1000.0:
             raise RuntimeError(f"Unexpected Kiko armature scale compensation factor: {factor:.4f}")
 
+        angle = 2.0 * math.acos(min(1.0, abs(float(armature_rotation[3]))))
         mesh = gltf["meshes"][node["mesh"]]
         for primitive in mesh.get("primitives", []):
-            accessor_index = primitive.get("attributes", {}).get("POSITION")
-            if accessor_index is None or accessor_index in scaled_accessors:
+            attributes = primitive.get("attributes", {})
+            accessor_index = attributes.get("POSITION")
+            if accessor_index is None:
                 continue
-            accessor = gltf["accessors"][accessor_index]
-            if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
-                raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe scale compensation")
-            view = gltf["bufferViews"][accessor["bufferView"]]
-            stride = view.get("byteStride", 12)
-            if stride < 12:
-                raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
-            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-            minimum = [float("inf")] * 3
-            maximum = [float("-inf")] * 3
-            for vertex_index in range(accessor["count"]):
-                offset = start + vertex_index * stride
-                values = struct.unpack_from("<3f", binary, offset)
-                scaled = tuple(value * factor for value in values)
-                struct.pack_into("<3f", binary, offset, *scaled)
-                for axis in range(3):
-                    minimum[axis] = min(minimum[axis], scaled[axis])
-                    maximum[axis] = max(maximum[axis], scaled[axis])
-            accessor["min"] = minimum
-            accessor["max"] = maximum
-            scaled_accessors.add(accessor_index)
-        reports.append((node.get("name", str(node_index)), armature_name, armature_scale, factor, armature_rotation))
+
+            if accessor_index not in scaled_accessors:
+                accessor = gltf["accessors"][accessor_index]
+                if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
+                    raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe basis correction")
+                view = gltf["bufferViews"][accessor["bufferView"]]
+                stride = view.get("byteStride", 12)
+                if stride < 12:
+                    raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
+                start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+                minimum = [float("inf")] * 3
+                maximum = [float("-inf")] * 3
+                world_y_min = float("inf")
+                world_y_max = float("-inf")
+                for vertex_index in range(accessor["count"]):
+                    offset = start + vertex_index * stride
+                    x, y, z = struct.unpack_from("<3f", binary, offset)
+                    transformed = rotate_gltf_vector(
+                        (x * factor, y * factor, z * factor),
+                        armature_rotation,
+                        inverse=True,
+                    )
+                    struct.pack_into("<3f", binary, offset, *transformed)
+                    for axis in range(3):
+                        minimum[axis] = min(minimum[axis], transformed[axis])
+                        maximum[axis] = max(maximum[axis], transformed[axis])
+                    # The Armature node applies its own rotation to the newly
+                    # converted vertices. Validate the final vertical span.
+                    world_position = rotate_gltf_vector(transformed, armature_rotation)
+                    world_y_min = min(world_y_min, world_position[1])
+                    world_y_max = max(world_y_max, world_position[1])
+                accessor["min"] = minimum
+                accessor["max"] = maximum
+                world_y_span = world_y_max - world_y_min
+                if world_y_span < 1.0:
+                    raise RuntimeError(
+                        f"Kiko mesh basis conversion did not restore its Y-up height "
+                        f"(world-Y span: {world_y_span:.3f} local units)"
+                    )
+                scaled_accessors.add(accessor_index)
+            else:
+                world_y_span = None
+
+            normal_index = attributes.get("NORMAL")
+            if normal_index is not None and normal_index not in rotated_normal_accessors:
+                normal_accessor = gltf["accessors"][normal_index]
+                if normal_accessor.get("componentType") != 5126 or normal_accessor.get("type") != "VEC3":
+                    raise RuntimeError("Kiko NORMAL accessor must be a FLOAT VEC3 for axis correction")
+                normal_view = gltf["bufferViews"][normal_accessor["bufferView"]]
+                normal_stride = normal_view.get("byteStride", 12)
+                if normal_stride < 12:
+                    raise RuntimeError(f"Invalid Kiko NORMAL byte stride: {normal_stride}")
+                normal_start = normal_view.get("byteOffset", 0) + normal_accessor.get("byteOffset", 0)
+                for vertex_index in range(normal_accessor["count"]):
+                    offset = normal_start + vertex_index * normal_stride
+                    normal = struct.unpack_from("<3f", binary, offset)
+                    transformed_normal = rotate_gltf_vector(normal, armature_rotation, inverse=True)
+                    length = math.sqrt(sum(value * value for value in transformed_normal))
+                    if length > 1e-8:
+                        transformed_normal = tuple(value / length for value in transformed_normal)
+                    struct.pack_into("<3f", binary, offset, *transformed_normal)
+                rotated_normal_accessors.add(normal_index)
+
+        reports.append((node.get("name", str(node_index)), armature_name, armature_scale, factor, math.degrees(angle), world_y_span))
 
     if not reports or not scaled_accessors:
         raise RuntimeError("Kiko GLB has no small scaled Armature parent to compensate")
@@ -869,12 +935,14 @@ def compensate_glb_armature_scale_on_positions(path: Path):
         + bin_bytes
     )
     path.write_bytes(output)
-    for name, armature_name, scale, factor, rotation in reports:
+    for name, armature_name, scale, factor, angle, world_y_span in reports:
         log(
-            f"GLB skin-space scale correction {name}: Armature={armature_name}, "
-            f"scale={scale:.5f}, POSITION compensation={factor:.2f}x, "
-            f"mesh-local rotation preserved={rotation}, "
-            f"POSITION accessors={len(scaled_accessors)}"
+            f"GLB skin-space correction {name}: Armature={armature_name}, "
+            f"scale={scale:.5f}, POSITION scale compensation={factor:.2f}x, "
+            f"inverse Armature rotation={angle:.2f} deg, "
+            f"validated world-Y mesh span={world_y_span:.3f}, "
+            f"POSITION accessors={len(scaled_accessors)}, "
+            f"NORMAL accessors={len(rotated_normal_accessors)}"
         )
 
 def accessor_samples(gltf, binary, accessor_index):
