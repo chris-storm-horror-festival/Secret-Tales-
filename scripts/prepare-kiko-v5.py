@@ -721,6 +721,110 @@ def read_glb_chunks(path: Path):
     return gltf, binary
 
 
+def compensate_glb_armature_scale_on_positions(path: Path):
+    """Undo the glTF exporter's duplicate application of the 0.01 FBX scale.
+
+    The skinned mesh POSITION accessor is emitted with the Armature object's
+    unit scale already baked into its vertices, while the same scale remains
+    on the Armature node that parents the skin. Undo that scale in POSITION
+    only, so the mesh and the 33-bone skeleton share the same local space.
+    UVs, normals, joints, weights, inverse bind matrices and embedded images
+    are left untouched.
+    """
+    data = path.read_bytes()
+    if len(data) < 28:
+        raise RuntimeError("Cannot compensate Kiko GLB: file is too small")
+    magic, version, total = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2 or total != len(data):
+        raise RuntimeError("Cannot compensate Kiko GLB: invalid header")
+
+    json_length, json_type = struct.unpack_from("<II", data, 12)
+    if json_type != 0x4E4F534A:
+        raise RuntimeError("Cannot compensate Kiko GLB: missing JSON chunk")
+    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \\t\\r\\n\\0"))
+    bin_header = 20 + json_length
+    bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
+    if bin_type != 0x004E4942:
+        raise RuntimeError("Cannot compensate Kiko GLB: missing binary chunk")
+    binary_start = bin_header + 8
+    binary = bytearray(data[binary_start : binary_start + bin_length])
+
+    parents = {}
+    for parent_index, node in enumerate(gltf.get("nodes", [])):
+        for child_index in node.get("children", []):
+            parents[child_index] = parent_index
+
+    scaled_accessors = set()
+    reports = []
+    for node_index, node in enumerate(gltf.get("nodes", [])):
+        if "skin" not in node or "mesh" not in node:
+            continue
+        ancestor = parents.get(node_index)
+        armature_scale = None
+        while ancestor is not None:
+            parent_node = gltf["nodes"][ancestor]
+            scale = parent_node.get("scale", [1.0, 1.0, 1.0])
+            if (
+                len(scale) == 3
+                and 0.0001 < min(abs(value) for value in scale) < 0.1
+                and max(abs(value) for value in scale) - min(abs(value) for value in scale) < 1e-5
+            ):
+                armature_scale = abs(scale[0])
+                break
+            ancestor = parents.get(ancestor)
+
+        if armature_scale is None or abs(armature_scale - 1.0) < 1e-5:
+            continue
+        factor = 1.0 / armature_scale
+        if not 10.0 <= factor <= 1000.0:
+            raise RuntimeError(f"Unexpected Kiko armature scale compensation factor: {factor:.4f}")
+
+        mesh = gltf["meshes"][node["mesh"]]
+        for primitive in mesh.get("primitives", []):
+            accessor_index = primitive.get("attributes", {}).get("POSITION")
+            if accessor_index is None or accessor_index in scaled_accessors:
+                continue
+            accessor = gltf["accessors"][accessor_index]
+            if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
+                raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe scale compensation")
+            view = gltf["bufferViews"][accessor["bufferView"]]
+            stride = view.get("byteStride", 12)
+            if stride < 12:
+                raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
+            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            for vertex_index in range(accessor["count"]):
+                offset = start + vertex_index * stride
+                x, y, z = struct.unpack_from("<3f", binary, offset)
+                struct.pack_into("<3f", binary, offset, x * factor, y * factor, z * factor)
+            if "min" in accessor:
+                accessor["min"] = [value * factor for value in accessor["min"]]
+            if "max" in accessor:
+                accessor["max"] = [value * factor for value in accessor["max"]]
+            scaled_accessors.add(accessor_index)
+        reports.append((node.get("name", str(node_index)), armature_scale, factor))
+
+    if not reports or not scaled_accessors:
+        raise RuntimeError("Kiko GLB has no small scaled Armature parent to compensate")
+
+    json_bytes = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    bin_bytes = bytes(binary)
+    new_total = 12 + 8 + len(json_bytes) + 8 + len(bin_bytes)
+    output = (
+        struct.pack("<4sII", b"glTF", 2, new_total)
+        + struct.pack("<II", len(json_bytes), 0x4E4F534A)
+        + json_bytes
+        + struct.pack("<II", len(bin_bytes), 0x004E4942)
+        + bin_bytes
+    )
+    path.write_bytes(output)
+    for name, scale, factor in reports:
+        log(
+            f"GLB skin-space correction {name}: Armature scale={scale:.5f}, "
+            f"POSITION compensation={factor:.2f}x, accessors={len(scaled_accessors)}"
+        )
+
+
 def accessor_samples(gltf, binary, accessor_index):
     accessor = gltf["accessors"][accessor_index]
     view = gltf["bufferViews"][accessor["bufferView"]]
@@ -909,6 +1013,7 @@ def main():
     log(f"Blender glTF exporter options: {sorted(export_options)}")
     exporter(**export_options)
 
+    compensate_glb_armature_scale_on_positions(OUTPUT)
     gltf, _binary = read_glb_chunks(OUTPUT)
     animation_names = [item.get("name", "") for item in gltf.get("animations", [])]
     log(f"GLB exported: {OUTPUT.stat().st_size:,} bytes")
