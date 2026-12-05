@@ -536,17 +536,91 @@ def remove_import(objects, actions, images, keep_actions=None):
             bpy.data.images.remove(image)
 
 
-def read_glb_json(path: Path):
+def read_glb_chunks(path: Path):
     data = path.read_bytes()
-    if len(data) < 20:
+    if len(data) < 28:
         raise RuntimeError("Exported Kiko GLB is unexpectedly small")
     magic, version, total = struct.unpack_from("<4sII", data, 0)
     if magic != b"glTF" or version != 2 or total != len(data):
         raise RuntimeError("Exported Kiko GLB has an invalid header")
-    chunk_length, chunk_type = struct.unpack_from("<II", data, 12)
-    if chunk_type != 0x4E4F534A:
+
+    json_length, json_type = struct.unpack_from("<II", data, 12)
+    if json_type != 0x4E4F534A:
         raise RuntimeError("Exported Kiko GLB has no JSON metadata chunk")
-    return json.loads(data[20 : 20 + chunk_length].decode("utf-8").rstrip(" \t\r\n\0"))
+    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \t\r\n\0"))
+
+    bin_header = 20 + json_length
+    if bin_header + 8 > len(data):
+        raise RuntimeError("Exported Kiko GLB has no binary chunk")
+    bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
+    if bin_type != 0x004E4942:
+        raise RuntimeError("Exported Kiko GLB has an invalid binary chunk")
+    binary = data[bin_header + 8 : bin_header + 8 + bin_length]
+    return gltf, binary
+
+
+def accessor_samples(gltf, binary, accessor_index):
+    accessor = gltf["accessors"][accessor_index]
+    view = gltf["bufferViews"][accessor["bufferView"]]
+    formats = {
+        5120: ("b", 1), 5121: ("B", 1),
+        5122: ("h", 2), 5123: ("H", 2),
+        5125: ("I", 4), 5126: ("f", 4),
+    }
+    components = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+    component_format, component_size = formats[accessor["componentType"]]
+    component_count = components[accessor["type"]]
+    item_size = component_size * component_count
+    stride = view.get("byteStride", item_size)
+    offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    values = []
+    unpacker = "<" + component_format * component_count
+    for sample_index in range(accessor["count"]):
+        values.append(struct.unpack_from(unpacker, binary, offset + sample_index * stride))
+    return values
+
+
+def validate_glb_animations(path: Path, gltf):
+    _gltf, binary = read_glb_chunks(path)
+    animations = gltf.get("animations", [])
+    if len(animations) != len(ANIMATIONS):
+        raise RuntimeError(
+            f"Expected {len(ANIMATIONS)} GLB animations, found {len(animations)}"
+        )
+
+    reports = []
+    for animation in animations:
+        dynamic_channels = 0
+        animated_samples = 0
+        max_samples = 0
+        for channel in animation.get("channels", []):
+            sampler = animation["samplers"][channel["sampler"]]
+            input_samples = accessor_samples(gltf, binary, sampler["input"])
+            output_samples = accessor_samples(gltf, binary, sampler["output"])
+            max_samples = max(max_samples, len(input_samples))
+            if len(input_samples) < 2 or len(output_samples) < 2:
+                continue
+            animated_samples += len(input_samples)
+            component_ranges = [
+                max(sample[component] for sample in output_samples)
+                - min(sample[component] for sample in output_samples)
+                for component in range(len(output_samples[0]))
+            ]
+            if any(value > 1e-5 for value in component_ranges):
+                dynamic_channels += 1
+
+        name = animation.get("name", "<unnamed>")
+        if dynamic_channels == 0:
+            raise RuntimeError(
+                f"GLB animation {name!r} is a static pose: all exported channels are constant"
+            )
+        reports.append((name, dynamic_channels, max_samples))
+        log(
+            f"GLB motion verified: {name}, dynamic channels={dynamic_channels}, "
+            f"samples/channel={max_samples}"
+        )
+
+    return reports
 
 
 def main():
@@ -667,11 +741,12 @@ def main():
     log(f"Blender glTF exporter options: {sorted(export_options)}")
     exporter(**export_options)
 
-    gltf = read_glb_json(OUTPUT)
+    gltf, _binary = read_glb_chunks(OUTPUT)
     animation_names = [item.get("name", "") for item in gltf.get("animations", [])]
     log(f"GLB exported: {OUTPUT.stat().st_size:,} bytes")
     log(f"GLB bones/skins={len(gltf.get('skins', []))}, meshes={len(gltf.get('meshes', []))}")
     log(f"GLB animations ({len(animation_names)}): {animation_names}")
+    validate_glb_animations(OUTPUT, gltf)
 
     normalized = [name.lower() for name in animation_names]
     required = [
