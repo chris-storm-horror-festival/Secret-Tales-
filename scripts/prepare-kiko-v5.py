@@ -8,6 +8,7 @@ import struct
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Kiko v.5 New"
@@ -172,6 +173,85 @@ def connect_texture(material, image):
     links.new(texture.outputs["Color"], shader.inputs["Base Color"])
 
 
+
+def normalize_meshes_to_armature(meshes, armature) -> None:
+    """Resize FBX mesh vertices to the actual Mixamo rest-pose bone envelope.
+
+    The FBX import can contain a full-size armature and a mesh whose local
+    coordinates are much smaller than the rig. Correct mesh data before the
+    glTF exporter creates skin and inverse-bind matrices.
+    """
+    armature.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+
+    rig_points = []
+    for bone in armature.data.bones:
+        rig_points.append(armature.matrix_world @ bone.head_local)
+        rig_points.append(armature.matrix_world @ bone.tail_local)
+    if len(rig_points) < 4:
+        raise RuntimeError("Cannot calculate Kiko Mixamo rig bounds")
+
+    rig_min = Vector((
+        min(point.x for point in rig_points),
+        min(point.y for point in rig_points),
+        min(point.z for point in rig_points),
+    ))
+    rig_max = Vector((
+        max(point.x for point in rig_points),
+        max(point.y for point in rig_points),
+        max(point.z for point in rig_points),
+    ))
+    rig_size = rig_max - rig_min
+    rig_max_dimension = max(rig_size.x, rig_size.y, rig_size.z)
+    rig_center = (rig_min + rig_max) * 0.5
+    if rig_max_dimension <= 1e-6:
+        raise RuntimeError("Kiko Mixamo rig has zero-sized rest bounds")
+
+    corrected = 0
+    for obj in meshes:
+        corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+        mesh_min = Vector((
+            min(point.x for point in corners),
+            min(point.y for point in corners),
+            min(point.z for point in corners),
+        ))
+        mesh_max = Vector((
+            max(point.x for point in corners),
+            max(point.y for point in corners),
+            max(point.z for point in corners),
+        ))
+        mesh_size = mesh_max - mesh_min
+        mesh_max_dimension = max(mesh_size.x, mesh_size.y, mesh_size.z)
+        if mesh_max_dimension <= 1e-8:
+            raise RuntimeError(f"Kiko mesh {obj.name!r} has zero-sized bounds")
+
+        ratio = rig_max_dimension / mesh_max_dimension
+        log(
+            f"mesh/rig bounds before correction: mesh={obj.name!r}, "
+            f"mesh_size={[round(v, 6) for v in mesh_size]}, "
+            f"rig_size={[round(v, 6) for v in rig_size]}, ratio={ratio:.3f}"
+        )
+        if 5.0 <= ratio <= 500.0:
+            world_to_local = obj.matrix_world.inverted_safe()
+            mesh_center_local = world_to_local @ ((mesh_min + mesh_max) * 0.5)
+            rig_center_local = world_to_local @ rig_center
+            for vertex in obj.data.vertices:
+                vertex.co = rig_center_local + (vertex.co - mesh_center_local) * ratio
+            obj.data.update()
+            obj.update_tag()
+            corrected += 1
+            log(
+                f"corrected Kiko mesh {obj.name!r} by {ratio:.3f}x "
+                "around its bind-pose centre to match the Mixamo rig"
+            )
+
+    bpy.context.view_layer.update()
+    if corrected == 0:
+        log("Kiko mesh dimensions already match the Mixamo rig; no correction applied")
+    else:
+        log(f"Kiko mesh normalization complete: {corrected} mesh object(s) corrected")
+
+
 def prepare_textures(base_objects) -> None:
     used_images = []
     for obj in base_objects:
@@ -265,6 +345,7 @@ def main():
         f"mesh vertices={sum(len(obj.data.vertices) for obj in base_meshes):,}"
     )
 
+    normalize_meshes_to_armature(base_meshes, base_armature)
     prepare_textures(base_objects)
     copied_actions = [("Idle", copy_and_retarget_action(base_action, "Idle", base_armature, base_armature))]
 
