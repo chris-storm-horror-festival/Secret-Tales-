@@ -52,8 +52,12 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
           mkdir -p public/audio
+          # Browser-ready MP3 plus a normalized PCM WAV fallback. Both retain the supplied PSX1 ident.
           ffmpeg -hide_banner -loglevel error -y -i public/images/psx1-boot-ident.wav -vn -ac 2 -ar 44100 -codec:a libmp3lame -b:a 192k public/audio/psx1-boot-ident.mp3
+          ffmpeg -hide_banner -loglevel error -y -i public/images/psx1-boot-ident.wav -vn -ac 2 -ar 44100 -c:a pcm_s16le public/audio/psx1-boot-ident.wav
           test -s public/audio/psx1-boot-ident.mp3
+          test -s public/audio/psx1-boot-ident.wav
+          ffprobe -v error -show_entries stream=codec_name,sample_rate,channels,bits_per_sample -of default=noprint_wrappers=1 public/audio/psx1-boot-ident.wav
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
           cp ../../Schneeflocke_10x10.webp public/images/snowflake-10x10.webp
