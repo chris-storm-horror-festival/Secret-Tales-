@@ -61,15 +61,20 @@ def import_fbx(path: Path):
     available = {prop.identifier for prop in importer.get_rna_type().properties}
     requested = {
         "filepath": str(path),
+        "directory": str(path.parent),
+        "files": [{"name": path.name}],
         "use_anim": True,
-        "use_animation": True,
         "use_custom_normals": True,
         "automatic_bone_orientation": False,
         "use_image_search": True,
     }
     options = {key: value for key, value in requested.items() if key in available}
-    if "use_anim" not in available and "use_animation" not in available:
-        log(f"{path.name}: FBX importer has no explicit animation toggle; using importer default")
+    missing_file_properties = {"filepath", "files"} - set(options)
+    if missing_file_properties:
+        raise RuntimeError(
+            f"Blender FBX importer is missing required file properties: {sorted(missing_file_properties)}"
+        )
+    log(f"{path.name}: using FBX import options {sorted(options)}")
     importer(**options)
 
     objects = set(bpy.data.objects) - before_objects
