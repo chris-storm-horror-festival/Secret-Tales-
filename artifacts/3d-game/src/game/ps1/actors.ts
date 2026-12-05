@@ -530,72 +530,6 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   return bounds;
 }
 
-function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
-  // The actual published GLB has a valid texture and one SkinnedMesh, but its
-  // POSITION accessor is roughly 100x smaller than the Mixamo joint envelope.
-  // Expand mesh vertices in mesh-local space around the rig centre so the
-  // skinned geometry occupies the same physical volume as the bones.
-  model.updateWorldMatrix(true, true);
-  const rigSize = rigBounds.getSize(new THREE.Vector3());
-  const rigMaxDimension = Math.max(rigSize.x, rigSize.y, rigSize.z);
-  if (!Number.isFinite(rigMaxDimension) || rigMaxDimension < 0.001) return;
-
-  const meshBounds = new THREE.Box3();
-  const meshSize = new THREE.Vector3();
-  const centerLocal = new THREE.Vector3();
-  let adjustedMeshes = 0;
-
-  model.traverse((object) => {
-    const mesh = object as THREE.SkinnedMesh;
-    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
-    const geometry = mesh.geometry;
-    const position = geometry.getAttribute("position");
-    if (!position || position.count === 0) return;
-
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    if (!geometry.boundingBox) return;
-    meshBounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-    if (meshBounds.isEmpty()) return;
-    meshBounds.getSize(meshSize);
-    const meshMaxDimension = Math.max(meshSize.x, meshSize.y, meshSize.z);
-    if (!Number.isFinite(meshMaxDimension) || meshMaxDimension < 0.000001) return;
-
-    const ratio = rigMaxDimension / meshMaxDimension;
-    // Only correct a clear unit/export mismatch. Normal rigs should stay untouched.
-    if (!Number.isFinite(ratio) || ratio < 5 || ratio > 500) return;
-
-    mesh.geometry = geometry.clone();
-    const fittedGeometry = mesh.geometry;
-    const fittedPosition = fittedGeometry.getAttribute("position");
-    // Scale around the mesh's own local centre. Using the rig centre here is
-    // incorrect when the armature has a 0.01 object scale: it moves all vertices
-    // far away from their skin bind coordinates and can make the character vanish.
-    fittedGeometry.boundingBox?.getCenter(centerLocal);
-
-    for (let index = 0; index < fittedPosition.count; index += 1) {
-      fittedPosition.setXYZ(
-        index,
-        centerLocal.x + (fittedPosition.getX(index) - centerLocal.x) * ratio,
-        centerLocal.y + (fittedPosition.getY(index) - centerLocal.y) * ratio,
-        centerLocal.z + (fittedPosition.getZ(index) - centerLocal.z) * ratio,
-      );
-    }
-    fittedPosition.needsUpdate = true;
-    fittedGeometry.computeBoundingBox();
-    fittedGeometry.computeBoundingSphere();
-    adjustedMeshes += 1;
-    console.info("[KIKO] Mesh-to-rig scale correction", {
-      ratio: Number(ratio.toFixed(2)),
-      rigSize: rigSize.toArray().map((value) => Number(value.toFixed(4))),
-      meshSizeBefore: meshSize.toArray().map((value) => Number(value.toFixed(6))),
-    });
-  });
-
-  if (adjustedMeshes === 0) {
-    console.info("[KIKO] Mesh-to-rig correction not needed; no extreme size mismatch found.");
-  }
-}
-
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
   // The exported Blender armature carries a +90 degree X rotation while the
   // Mixamo skeleton's long axis is local Y. Cancel that object-space rotation
@@ -606,7 +540,6 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
   const measuredHeight = sourceRigSize.y;
   const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
-  normalizeKikoMeshToRig(model, sourceRigBounds);
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
@@ -697,11 +630,11 @@ function makeKiko(): Actor {
     rigHeight < 1 ||
     meshHeight < rigHeight * 0.5
   ) {
-    console.warn("[KIKO] Imported mesh did not reach the rig envelope; using visible PS1 fallback.", {
+    console.warn("[KIKO] Imported skin failed its size check; using opaque Kiko PS1 body.", {
       rigHeight,
       meshHeight,
     });
-    return makeActor("marius", true);
+    return makeActor("kiko-proxy", false);
   }
 
   const root = new THREE.Group();
@@ -784,6 +717,8 @@ type Look = {
 
 const SKIN = 0xc49a78;
 const LOOKS: Record<string, Look> = {
+  // Visible Kiko safety body used only when the imported skin fails validation.
+  "kiko-proxy": { skin: 0xc49a78, shirt: 0xd5cbd9, pants: 0x151519, hair: 0x211b18, scale: 1, beard: true },
   marius: { skin: SKIN, shirt: 0x141414, pants: 0x1a1814, hair: 0x1a120e, scale: 1, beard: true, jacket: true },
   hank: { skin: 0xb08968, shirt: 0x8c3a32, pants: 0x2a2420, hair: 0x1a120c, scale: 1.02, beard: true, cap: true },
   mira: { skin: 0xc9a07e, shirt: 0x16161c, pants: 0x121216, hair: 0x1a120e, scale: 0.86, hood: true },
