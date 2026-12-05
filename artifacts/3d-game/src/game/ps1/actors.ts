@@ -500,19 +500,80 @@ function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
     if (skinned.isSkinnedMesh) skinned.skeleton.update();
   });
 
-  const bounds = new THREE.Box3();
-  const point = new THREE.Vector3();
-  let boneCount = 0;
+  const bones: THREE.Bone[] = [];
   model.traverse((object) => {
     const bone = object as THREE.Bone;
-    if (!bone.isBone) return;
-    bone.getWorldPosition(point);
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return;
-    bounds.expandByPoint(point);
-    boneCount += 1;
+    if (bone.isBone) bones.push(bone);
+  });
+  if (bones.length < 2) return new THREE.Box3();
+
+  // In this GLB the Armature node carries the Blender Z-up -> glTF Y-up
+  // rotation AND a 0.01 object scale. Measuring bone world positions directly
+  // therefore reports only ~0.018 m, even though the rig is full size.
+  // Measure bone origins in the top-level bone-container's local coordinates,
+  // then restore the outer model scale and remap that container's up axis to
+  // game Y. The skinned mesh and its texture are not modified.
+  let boneContainer: THREE.Object3D = model;
+  const firstRootBone = bones.find((bone) => {
+    let parent = bone.parent;
+    while (parent && parent !== model && (parent as THREE.Bone).isBone) parent = parent.parent;
+    return parent !== null;
+  });
+  if (firstRootBone?.parent) {
+    let parent: THREE.Object3D = firstRootBone.parent;
+    while (parent.parent && parent.parent !== model && !(parent.parent as THREE.Bone).isBone) {
+      parent = parent.parent;
+    }
+    boneContainer = parent;
+  }
+
+  boneContainer.updateWorldMatrix(true, false);
+  const inverseContainer = boneContainer.matrixWorld.clone().invert();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const localAxes = [
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+  ];
+  let upAxis = 1;
+  let upAlignment = -1;
+  let upSign = 1;
+  localAxes.forEach((axis, index) => {
+    axis.transformDirection(boneContainer.matrixWorld);
+    const alignment = Math.abs(axis.dot(worldUp));
+    if (alignment > upAlignment) {
+      upAlignment = alignment;
+      upAxis = index;
+      upSign = Math.sign(axis.dot(worldUp)) || 1;
+    }
   });
 
-  return boneCount > 1 ? bounds : new THREE.Box3();
+  const horizontalAxes = [0, 1, 2].filter((index) => index !== upAxis);
+  const outerScale = model.getWorldScale(new THREE.Vector3());
+  const scaleForAxis = [outerScale.x, outerScale.y, outerScale.z];
+  const bounds = new THREE.Box3();
+  const worldPoint = new THREE.Vector3();
+  const localPoint = new THREE.Vector3();
+
+  for (const bone of bones) {
+    bone.getWorldPosition(worldPoint);
+    localPoint.copy(worldPoint).applyMatrix4(inverseContainer);
+    const values = [localPoint.x, localPoint.y, localPoint.z];
+    const normalizedPoint = new THREE.Vector3(
+      values[horizontalAxes[0]] * scaleForAxis[horizontalAxes[0]],
+      values[upAxis] * upSign * scaleForAxis[upAxis],
+      values[horizontalAxes[1]] * scaleForAxis[horizontalAxes[1]],
+    );
+    if (
+      Number.isFinite(normalizedPoint.x) &&
+      Number.isFinite(normalizedPoint.y) &&
+      Number.isFinite(normalizedPoint.z)
+    ) {
+      bounds.expandByPoint(normalizedPoint);
+    }
+  }
+
+  return bounds;
 }
 
 function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
@@ -609,7 +670,7 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   const fittedRigBounds = getKikoRigBounds(model);
   const fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
   if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 1.0) {
-    throw new Error(`Kikos Mixamo-Skelett ist nach der Skalierung zu klein (Höhe: ${fittedRigHeight.toFixed(3)} m).`);
+    throw new Error(`Kikos Mixamo-Skelett ist nach der normalisierten Rig-Messung zu klein (Höhe: ${fittedRigHeight.toFixed(3)} m).`);
   }
   console.info("[KIKO] Final fitted visible mesh", {
     sourceMeshHeight: Number(height.toFixed(5)),
