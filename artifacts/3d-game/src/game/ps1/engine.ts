@@ -21,7 +21,7 @@ import { BLEND_CAMS, BLEND_LIGHTS } from "@/game/ps1/blendcams";
 import { FINDS, MEDKIT_SPOTS, SPOTS, type Spot } from "@/game/ps1/spots";
 import { CombatSystem, EnemyBrain, EnemyPerception, EnvironmentController, type EnvironmentProfileId } from "@/game/engine2";
 
-export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "death" | "fired" | "dawn";
+export type Phase = "title" | "brief" | "cine" | "intro" | "play" | "beat" | "dying" | "death" | "fired" | "dawn";
 export type Difficulty = "easy" | "normal" | "hard";
 const DAMAGE_MULTIPLIER: Record<Difficulty, number> = { easy: 0.65, normal: 1, hard: 1.65 };
 
@@ -464,6 +464,8 @@ export class NightEngine {
   private lastPY = 0;
   private shake = 0;
   private cine = 0;
+  private deathTimer = 0;
+  private deathDuration = 4.2;
   private disposed = false;
   private testMode = false;
   private touchRun = false;
@@ -833,7 +835,7 @@ export class NightEngine {
       if (e.code === "KeyG") this.decide(false);
       if (e.code === "KeyX") this.shove();
       if (e.code === "KeyM") {
-        if (this.phase === "brief" || this.phase === "cine") return;
+        if (this.phase === "brief" || this.phase === "cine" || this.phase === "dying" || this.phase === "death") return;
         this.mapOpen = !this.mapOpen;
         this.emit();
         return;
@@ -1009,6 +1011,8 @@ export class NightEngine {
 
   begin(keep: boolean, difficulty: Difficulty = this.difficulty) {
     this.difficulty = difficulty;
+    this.deathTimer = 0;
+    this.deathDuration = 4.2;
     try {
       unlockAudio();
     } catch {
@@ -1128,7 +1132,7 @@ export class NightEngine {
   }
 
   advance() {
-    if (this.phase === "title" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") return;
+    if (this.phase === "title" || this.phase === "dying" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") return;
     if (this.lockOpen) return;
     if (this.phase === "brief") {
       this.phase = "cine";
@@ -1844,6 +1848,12 @@ export class NightEngine {
 
   private stepReaper(dt: number) {
     const foe = this.reaper;
+    if (this.phase === "dying" || this.phase === "death") {
+      setBossMusic(false);
+      setMonsterBreath(0);
+      if (foe?.root.visible) foe.mixer?.update(Math.min(dt, 0.05));
+      return;
+    }
     if (!foe || !foe.root.visible) {
       setBossMusic(false);
       setMonsterBreath(0);
@@ -1942,15 +1952,8 @@ export class NightEngine {
         setBossMusic(false);
         this.emit();
       } else if (this.life <= 0) {
-        this.phase = "death";
-        this.qte = 0;
-        this.combat.reset();
-        setBossMusic(false);
-        setMonsterBreath(0);
         playClip("slam", 0.8);
-        this.line = { speaker: "MARIUS", text: "Alles wird schwarz. Die Straße frisst ihn." };
-        this.commitBest(false);
-        this.emit();
+        this.startDeath();
       }
       return;
     }
@@ -2325,6 +2328,37 @@ export class NightEngine {
     this.emit();
   }
 
+  private startDeath() {
+    if (this.phase === "dying" || this.phase === "death") return;
+    this.phase = "dying";
+    this.deathTimer = 0;
+    const animationDuration = this.marius.actions?.die?.getClip().duration ?? 0;
+    this.deathDuration = Math.max(
+      3.8,
+      Math.min(5.8, (Number.isFinite(animationDuration) && animationDuration > 0 ? animationDuration : 3.8) + 0.2),
+    );
+    this.speed = 0;
+    this.gait = "die";
+    this.qte = 0;
+    this.qteBar = 0;
+    this.combat.reset();
+    this.paused = false;
+    this.invOpen = false;
+    this.mapOpen = false;
+    this.line = null;
+    this.blurb = null;
+    this.aside = null;
+    this.reading = null;
+    this.shake = 0.48;
+    setBossMusic(false);
+    setMonsterBreath(0);
+    this.commitBest(false);
+    // Start the non-looping Dying clip immediately; movePlayer keeps it advancing
+    // while the camera plays the three death shots.
+    stepMarius(this.marius, "die", 0, this.life);
+    this.emit();
+  }
+
   decide(serve: boolean) {
     const encounter = this.encounter();
     if (!encounter || this.phase !== "play" || this.mode !== "wait" || this.checked.length === 0) return;
@@ -2334,16 +2368,13 @@ export class NightEngine {
     if (serve && encounter.monster) {
       playDread();
       this.shake = 0.55;
-      this.phase = "death";
       this.life = 0;
-      this.line = { speaker: person.name, text: person.servedMonster };
       this.mouthShown = true;
-      this.commitBest(false);
       if (this.customer) {
         this.customer.teeth.visible = true;
         this.customer.spare.visible = true;
       }
-      this.emit();
+      this.startDeath();
       return;
     }
     if (serve) {
@@ -2445,7 +2476,7 @@ export class NightEngine {
   }
 
   toggleMap() {
-    if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") return;
+    if (this.phase === "title" || this.phase === "brief" || this.phase === "cine" || this.phase === "dying" || this.phase === "death") return;
     this.mapOpen = !this.mapOpen;
     playClip(this.mapOpen ? "menuOpen" : "menuClose", 0.5);
     this.emit();
@@ -2613,10 +2644,10 @@ export class NightEngine {
   }
 
   private movePlayer(dt: number) {
-    if (this.phase === "title" || this.phase === "brief" || this.phase === "cine" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") {
+    if (this.phase === "title" || this.phase === "brief" || this.phase === "cine" || this.phase === "dying" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") {
       this.speed = 0;
       this.gait = "idle";
-      if (this.phase === "death") stepMarius(this.marius, "die", dt, this.life);
+      if (this.phase === "dying" || this.phase === "death") stepMarius(this.marius, "die", dt, this.life);
       else if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") stepMarius(this.marius, "idle", dt, this.life);
       return;
     }
@@ -2880,7 +2911,7 @@ export class NightEngine {
 
   shove() {
     if (this.shoveLeft > 0 || this.note || this.line || this.blurb || this.aside || this.lockOpen) return;
-    if (this.phase === "title" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") return;
+    if (this.phase === "title" || this.phase === "dying" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") return;
     this.shoveLeft = 1.45;
     this.shoveHit = false;
   }
@@ -2914,7 +2945,66 @@ export class NightEngine {
     this.camYaw = Math.atan2(-vx, -vz);
   }
 
+  private updateDeathCamera() {
+    const px = this.player.x;
+    const pz = this.player.z;
+    const baseY = this.player.y + this.characterOffsetY;
+    const forwardX = Math.sin(this.bodyYaw);
+    const forwardZ = Math.cos(this.bodyYaw);
+    const rightX = Math.cos(this.bodyYaw);
+    const rightZ = -Math.sin(this.bodyYaw);
+    const shots = [
+      {
+        position: new THREE.Vector3(
+          px - forwardX * 3.5 - rightX * 0.9,
+          baseY + 1.8,
+          pz - forwardZ * 3.5 - rightZ * 0.9,
+        ),
+        look: new THREE.Vector3(px, baseY + 1.0, pz),
+        fov: 47,
+      },
+      {
+        position: new THREE.Vector3(
+          px + rightX * 2.7 + forwardX * 0.25,
+          baseY + 0.82,
+          pz + rightZ * 2.7 + forwardZ * 0.25,
+        ),
+        look: new THREE.Vector3(px, baseY + 0.58, pz),
+        fov: 41,
+      },
+      {
+        position: new THREE.Vector3(
+          px + forwardX * 0.5 - rightX * 2.8,
+          baseY + 4.6,
+          pz + forwardZ * 0.5 - rightZ * 2.8,
+        ),
+        look: new THREE.Vector3(px, baseY + 0.3, pz),
+        fov: 49,
+      },
+    ];
+    const segmentDuration = this.deathDuration / shots.length;
+    const shotIndex = Math.min(shots.length - 1, Math.floor(this.deathTimer / segmentDuration));
+    const previous = shots[Math.max(0, shotIndex - 1)];
+    const current = shots[shotIndex];
+    const elapsedInShot = this.deathTimer - shotIndex * segmentDuration;
+    const rawBlend = shotIndex === 0 ? 1 : Math.max(0, Math.min(1, elapsedInShot / 0.28));
+    const blend = rawBlend * rawBlend * (3 - 2 * rawBlend);
+    const position = previous.position.clone().lerp(current.position, blend);
+    const look = previous.look.clone().lerp(current.look, blend);
+    const fov = previous.fov + (current.fov - previous.fov) * blend;
+    if (Math.abs(this.camera.fov - fov) > 0.1) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.camera.position.copy(position);
+    this.camera.lookAt(look);
+  }
+
   private updateCamera(dt: number) {
+    if (this.phase === "dying" || this.phase === "death") {
+      this.updateDeathCamera();
+      return;
+    }
     if (this.phase === "title") {
       this.cine += dt * (this.reduce ? 0 : 0.12);
       const car = this.anchors?.car;
@@ -3690,6 +3780,13 @@ export class NightEngine {
     this.resize();
     this.pumpLoad();
     this.movePlayer(dt);
+    if (this.phase === "dying") {
+      this.deathTimer = Math.min(this.deathDuration, this.deathTimer + dt);
+      if (this.deathTimer >= this.deathDuration) {
+        this.phase = "death";
+        this.emit();
+      }
+    }
     this.updatePlayerGravity(dt);
     if ((this.phase === "intro" || this.phase === "play") && this.qte <= 0 && this.life > 0 && this.life < 20) {
       this.life = Math.min(20, this.life + dt * 0.7);
@@ -3711,7 +3808,7 @@ export class NightEngine {
     this.updateReflection();
     this.ambience();
     let environmentProfile: EnvironmentProfileId;
-    if (this.phase === "death") {
+    if (this.phase === "dying" || this.phase === "death") {
       environmentProfile = "death";
       setBossMusic(false);
       if (this.customer) {
