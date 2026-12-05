@@ -897,7 +897,9 @@ export function LastStop() {
         data = assembled.buffer;
       } else {
         const response = await fetch(gameAsset(path), {
-          cache: "force-cache",
+          // Kiko is replaced in-place on GitHub Pages; bypass Safari's old
+          // cached GLB so the embedded Meshy image and corrected mesh arrive.
+          cache: path === "/models/kiko-v5.glb" ? "no-store" : "force-cache",
           signal: loadAbort.signal,
         });
         if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
