@@ -168,7 +168,7 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     missing_names = set()
     for source_curve in source_curves:
         target_path = source_curve.data_path
-        match = re.search(r'pose\\.bones\\["([^"]+)"\\]', target_path)
+        match = re.search(r'pose\.bones\["([^"]+)"\]', target_path)
         if match:
             bone_curves += 1
             source_name = match.group(1)
