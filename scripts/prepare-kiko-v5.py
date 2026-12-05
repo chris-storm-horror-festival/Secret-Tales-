@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Kiko v.5 New"
 MODEL_DIR = ROOT / "artifacts" / "3d-game" / "public" / "models"
 OUTPUT = MODEL_DIR / "kiko-v5.glb"
-TEXTURE_FALLBACK = (
-    SOURCE
-    / "Meshy_AI_Cozy_Streetwear_Portrait_20261205_texture_remesh_quad_obj 2"
-    / "Meshy_AI_Cozy_Streetwear_Portrait_20261205_texture_remesh_quad.png"
+OBJ_SOURCE_DIR = (
+    SOURCE / "Meshy_AI_Cozy_Streetwear_Portrait_20261205_texture_remesh_quad_obj 2"
 )
+OBJ_SOURCE = OBJ_SOURCE_DIR / "Meshy_AI_Cozy_Streetwear_Portrait_20261205_texture_remesh_quad.obj"
+TEXTURE_FALLBACK = OBJ_SOURCE_DIR / "Meshy_AI_Cozy_Streetwear_Portrait_20261205_texture_remesh_quad.png"
 MAX_TEXTURE_SIZE = 2048
 
 ANIMATIONS = [
@@ -252,6 +252,163 @@ def normalize_meshes_to_armature(meshes, armature) -> None:
         log(f"Kiko mesh normalization complete: {corrected} mesh object(s) corrected")
 
 
+def install_original_obj_mesh(skinned_mesh, armature) -> None:
+    """Replace only the FBX surface with the original textured OBJ surface.
+
+    Keep the Idle.fbx armature and its weights, transferring those weights to
+    OBJ vertices by nearest rest-pose vertex. This preserves the source mesh's
+    UVs/topology/material while keeping the Mixamo skin and all FBX clips.
+    """
+    if not OBJ_SOURCE.is_file():
+        raise RuntimeError(f"Original Kiko OBJ not found: {OBJ_SOURCE}")
+    if not TEXTURE_FALLBACK.is_file():
+        raise RuntimeError(f"Original Kiko OBJ texture not found: {TEXTURE_FALLBACK}")
+    if not hasattr(bpy.ops.wm, "obj_import"):
+        raise RuntimeError("Blender OBJ importer is not available")
+
+    before_objects = set(bpy.data.objects)
+    before_images = set(bpy.data.images)
+    bpy.ops.wm.obj_import(filepath=str(OBJ_SOURCE))
+    imported_objects = set(bpy.data.objects) - before_objects
+    imported_meshes = [obj for obj in imported_objects if obj.type == "MESH"]
+    if not imported_meshes:
+        raise RuntimeError("Original Kiko OBJ did not import a mesh")
+
+    obj_mesh = max(imported_meshes, key=lambda obj: len(obj.data.vertices))
+    source_mesh = skinned_mesh.data
+    if not len(source_mesh.vertices) or not len(obj_mesh.data.vertices):
+        raise RuntimeError("Kiko source or skinned mesh contains no vertices")
+    if len(source_mesh.vertices) < 100:
+        raise RuntimeError("Kiko FBX skin mesh unexpectedly contains fewer than 100 vertices")
+    if len(skinned_mesh.vertex_groups) == 0:
+        raise RuntimeError("Idle.fbx skinned mesh has no vertex groups to transfer")
+
+    old_group_names = [group.name for group in skinned_mesh.vertex_groups]
+    old_weights = []
+    for vertex in source_mesh.vertices:
+        old_weights.append([
+            (skinned_mesh.vertex_groups[item.group].name, item.weight)
+            for item in vertex.groups
+            if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
+        ])
+
+    # Convert OBJ positions to the skinned FBX object's local rest-pose space.
+    obj_to_skin = skinned_mesh.matrix_world.inverted_safe() @ obj_mesh.matrix_world
+    new_data = obj_mesh.data.copy()
+    new_data.name = "Kiko Original OBJ Geometry"
+    nearest_tree = KDTree(len(source_mesh.vertices))
+    source_min = Vector((float("inf"),) * 3)
+    source_max = Vector((float("-inf"),) * 3)
+    for vertex in source_mesh.vertices:
+        source_min.x = min(source_min.x, vertex.co.x)
+        source_min.y = min(source_min.y, vertex.co.y)
+        source_min.z = min(source_min.z, vertex.co.z)
+        source_max.x = max(source_max.x, vertex.co.x)
+        source_max.y = max(source_max.y, vertex.co.y)
+        source_max.z = max(source_max.z, vertex.co.z)
+        nearest_tree.insert(vertex.co, vertex.index)
+    nearest_tree.balance()
+
+    source_diagonal = (source_max - source_min).length
+    max_allowed_distance = max(source_diagonal * 0.08, 0.0001)
+    weight_sources = []
+    distances = []
+    for vertex in new_data.vertices:
+        vertex.co = obj_to_skin @ vertex.co
+        _nearest_co, source_index, distance = nearest_tree.find(vertex.co)
+        if source_index is None:
+            raise RuntimeError(f"Could not find FBX skin weights for OBJ vertex {vertex.index}")
+        if distance > max_allowed_distance:
+            raise RuntimeError(
+                "Original OBJ does not spatially match the Idle.fbx skin mesh: "
+                f"vertex {vertex.index} nearest-weight distance={distance:.6f}, "
+                f"limit={max_allowed_distance:.6f}"
+            )
+        weight_sources.append(source_index)
+        distances.append(distance)
+
+    # Replace the FBX geometry, but keep the armature object, mesh object
+    # transform, parent and existing Armature modifier.
+    old_data = skinned_mesh.data
+    skinned_mesh.data = new_data
+    for group in list(skinned_mesh.vertex_groups):
+        skinned_mesh.vertex_groups.remove(group)
+    target_groups = {
+        name: skinned_mesh.vertex_groups.new(name=name)
+        for name in old_group_names
+    }
+    for target_index, source_index in enumerate(weight_sources):
+        for group_name, weight in old_weights[source_index]:
+            target_groups[group_name].add([target_index], weight, "REPLACE")
+
+    # The OBJ's own UVs are essential: the original Meshy PNG is authored for
+    # these coordinates, not necessarily for the FBX's embedded UV layer.
+    if len(new_data.uv_layers) == 0:
+        raise RuntimeError("Original Kiko OBJ has no UV map; cannot apply its Meshy texture")
+
+    image = bpy.data.images.load(str(TEXTURE_FALLBACK), check_existing=True)
+    image.colorspace_settings.name = "sRGB"
+    image.pack()
+
+    material = bpy.data.materials.new(name="Kiko Original OBJ Meshy Texture")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    nodes.clear()
+    output = nodes.new("ShaderNodeOutputMaterial")
+    shader = nodes.new("ShaderNodeBsdfPrincipled")
+    shader.inputs["Roughness"].default_value = 1.0
+    shader.inputs["Metallic"].default_value = 0.0
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    texture.interpolation = "Linear"
+    links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+    links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+    new_data.materials.clear()
+    new_data.materials.append(material)
+
+    armature_modifiers = [modifier for modifier in skinned_mesh.modifiers if modifier.type == "ARMATURE"]
+    if not armature_modifiers:
+        modifier = skinned_mesh.modifiers.new(name="Kiko Mixamo Armature", type="ARMATURE")
+        modifier.object = armature
+        modifier.use_vertex_groups = True
+    else:
+        for modifier in armature_modifiers:
+            modifier.object = armature
+            modifier.use_vertex_groups = True
+
+    new_data.update()
+    skinned_mesh.update_tag()
+    bpy.context.view_layer.update()
+
+    max_distance = max(distances) if distances else 0.0
+    mean_distance = sum(distances) / max(1, len(distances))
+    topology_matches = (
+        len(source_mesh.vertices) == len(new_data.vertices)
+        and len(source_mesh.polygons) == len(new_data.polygons)
+        and all(
+            tuple(source_poly.vertices) == tuple(obj_poly.vertices)
+            for source_poly, obj_poly in zip(source_mesh.polygons, new_data.polygons)
+        )
+    )
+    log(
+        "Original OBJ installed on Idle.fbx skin: "
+        f"vertices={len(new_data.vertices)}, polygons={len(new_data.polygons)}, "
+        f"uv_layers={len(new_data.uv_layers)}, topology_index_match={topology_matches}, "
+        f"weight_transfer_mean={mean_distance:.6f}, weight_transfer_max={max_distance:.6f}, "
+        f"texture={TEXTURE_FALLBACK.name}"
+    )
+
+    for obj in list(imported_objects):
+        if obj.name in bpy.data.objects:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    for imported_image in set(bpy.data.images) - before_images:
+        if imported_image.users == 0 and imported_image.name in bpy.data.images:
+            bpy.data.images.remove(imported_image)
+    if old_data.users == 0 and old_data.name in bpy.data.meshes:
+        bpy.data.meshes.remove(old_data)
+
+
 def prepare_textures(base_objects) -> None:
     used_images = []
     for obj in base_objects:
@@ -345,8 +502,12 @@ def main():
         f"mesh vertices={sum(len(obj.data.vertices) for obj in base_meshes):,}"
     )
 
+    if len(base_meshes) != 1:
+        raise RuntimeError(f"Expected one Idle.fbx skin mesh, found {len(base_meshes)}")
+    install_original_obj_mesh(base_meshes[0], base_armature)
     normalize_meshes_to_armature(base_meshes, base_armature)
     prepare_textures(base_objects)
+    log("Idle.fbx is the standing animation; remaining FBX files are exported as their named gameplay clips")
     copied_actions = [("Idle", copy_and_retarget_action(base_action, "Idle", base_armature, base_armature))]
 
     for filename, label in ANIMATIONS[1:]:
