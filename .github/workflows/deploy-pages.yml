@@ -42,6 +42,10 @@ jobs:
           ASSET_DIR="$(mktemp -d)"
           unzip -o ../../secret_tales_all_web_assets_and_intro.zip -d "$ASSET_DIR"
           mkdir -p public/images
+          # First-boot brand animation assets (uploaded in the PSX1/NEXA package).
+          cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/psx1-play-system-1.webp" public/images/psx1-play-system-1.webp
+          cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/nexa-nostalgic-entertainment.webp" public/images/nexa-nostalgic-entertainment.webp
+          cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/psx1-boot-ident.wav" public/images/psx1-boot-ident.wav
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
           cp ../../Schneeflocke_10x10.webp public/images/snowflake-10x10.webp
