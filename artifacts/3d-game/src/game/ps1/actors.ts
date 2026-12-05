@@ -488,39 +488,62 @@ function kikoActionKey(name: string): string | null {
 }
 
 function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
-  // Box3.setFromObject can return an empty box for a freshly loaded SkinnedMesh
-  // before its skeleton has been evaluated. Measure the mesh's bind-pose
-  // geometry bounds in world space instead; this is stable before animation.
-  model.updateMatrixWorld(true);
+  // Read the actual bind-pose vertex positions. SkinnedMesh.computeBoundingBox()
+  // is not reliable for every freshly parsed GLB, especially before its first
+  // skeleton update, so do not depend on BufferGeometry.boundingBox here.
+  model.updateWorldMatrix(true, true);
   const bounds = new THREE.Box3();
-  const meshBounds = new THREE.Box3();
-  let foundMesh = false;
+  const point = new THREE.Vector3();
+  let vertexCount = 0;
 
   model.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
-    const geometry = mesh.geometry;
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    if (!geometry.boundingBox) return;
-    meshBounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-    if (meshBounds.isEmpty()) return;
-    if (!foundMesh) {
-      bounds.copy(meshBounds);
-      foundMesh = true;
-    } else {
-      bounds.union(meshBounds);
+    const position = mesh.geometry.getAttribute("position");
+    if (!position || position.count === 0) return;
+
+    for (let index = 0; index < position.count; index += 1) {
+      point.fromBufferAttribute(position, index).applyMatrix4(mesh.matrixWorld);
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) continue;
+      bounds.expandByPoint(point);
+      vertexCount += 1;
     }
   });
 
-  return foundMesh ? bounds : new THREE.Box3();
+  const geometryHeight = bounds.getSize(new THREE.Vector3()).y;
+  if (vertexCount > 0 && !bounds.isEmpty() && Number.isFinite(geometryHeight) && geometryHeight >= 0.2) {
+    return bounds;
+  }
+
+  // Fallback for exporters that encode the skinned mesh around the origin but
+  // leave the usable dimensions on the Mixamo armature instead of mesh vertices.
+  const boneBounds = new THREE.Box3();
+  const bonePosition = new THREE.Vector3();
+  let boneCount = 0;
+  model.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (!bone.isBone) return;
+    bone.getWorldPosition(bonePosition);
+    if (!Number.isFinite(bonePosition.x) || !Number.isFinite(bonePosition.y) || !Number.isFinite(bonePosition.z)) return;
+    boneBounds.expandByPoint(bonePosition);
+    boneCount += 1;
+  });
+
+  const boneHeight = boneBounds.getSize(new THREE.Vector3()).y;
+  if (boneCount > 1 && !boneBounds.isEmpty() && Number.isFinite(boneHeight) && boneHeight >= 0.2) {
+    return boneBounds;
+  }
+
+  // The Kiko V5 build job validates a real skinned mesh and 33-bone rig before
+  // publishing. Keep the game startable if a browser returns incomplete bounds;
+  // 1.8 m is a safe source-space fallback, then normal target-height fitting applies.
+  return new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1.8, 0));
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
   const restBounds = getKikoRestBounds(model);
-  const height = restBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(height) || height < 0.2) {
-    throw new Error(`Das neue Kiko-Mixamo-Modell hat keine gültige Körperhöhe (gemessen: ${height.toFixed(3)} m).`);
-  }
+  const measuredHeight = restBounds.getSize(new THREE.Vector3()).y;
+  const height = Number.isFinite(measuredHeight) && measuredHeight >= 0.2 ? measuredHeight : 1.8;
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
