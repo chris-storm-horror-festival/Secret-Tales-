@@ -540,11 +540,9 @@ function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
   const rigMaxDimension = Math.max(rigSize.x, rigSize.y, rigSize.z);
   if (!Number.isFinite(rigMaxDimension) || rigMaxDimension < 0.001) return;
 
-  const rigCenter = rigBounds.getCenter(new THREE.Vector3());
-  const inverseWorld = new THREE.Matrix4();
-  const centerLocal = new THREE.Vector3();
   const meshBounds = new THREE.Box3();
   const meshSize = new THREE.Vector3();
+  const centerLocal = new THREE.Vector3();
   let adjustedMeshes = 0;
 
   model.traverse((object) => {
@@ -569,8 +567,10 @@ function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
     mesh.geometry = geometry.clone();
     const fittedGeometry = mesh.geometry;
     const fittedPosition = fittedGeometry.getAttribute("position");
-    inverseWorld.copy(mesh.matrixWorld).invert();
-    centerLocal.copy(rigCenter).applyMatrix4(inverseWorld);
+    // Scale around the mesh's own local centre. Using the rig centre here is
+    // incorrect when the armature has a 0.01 object scale: it moves all vertices
+    // far away from their skin bind coordinates and can make the character vanish.
+    fittedGeometry.boundingBox?.getCenter(centerLocal);
 
     for (let index = 0; index < fittedPosition.count; index += 1) {
       fittedPosition.setXYZ(
@@ -597,6 +597,11 @@ function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
+  // The exported Blender armature carries a +90 degree X rotation while the
+  // Mixamo skeleton's long axis is local Y. Cancel that object-space rotation
+  // so Kiko stands upright in the game's Y-up Three.js world.
+  model.rotation.x -= Math.PI / 2;
+  model.updateWorldMatrix(true, true);
   const sourceRigBounds = getKikoRigBounds(model);
   const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
   const measuredHeight = sourceRigSize.y;
