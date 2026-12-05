@@ -560,6 +560,7 @@ export class NightEngine {
   private best: Best = { bestStreak: 0, bestCash: 0 };
   private muted = false;
   private mouthShown = false;
+  private phoneCallHurt = false;
 
   private onKeyDown: (e: KeyboardEvent) => void;
   private onKeyUp: (e: KeyboardEvent) => void;
@@ -1145,6 +1146,7 @@ export class NightEngine {
       return;
     }
     if (this.line || this.queue.length) {
+      this.phoneCallHurt = false;
       this.nextLine();
       this.trySpawn();
       this.briefOpen = false;
@@ -1192,6 +1194,7 @@ export class NightEngine {
     const heard =
       spot.id === "phone" ? "phone" : spot.id === "wc" || spot.id === "stall" ? "door" : spot.id === "car" ? "key" : "pickup";
     playClip(heard);
+    this.phoneCallHurt = spot.id === "phone";
     const text =
       spot.id === "way"
         ? "Der Pfeil zeigt die Straße runter. Bergheim. Keine Kette mehr. Ich geh einfach weiter."
@@ -1493,7 +1496,7 @@ export class NightEngine {
         .normalize();
       const delta = hit.point.y - currentY;
       if (normal.y < MIN_GROUND_NORMAL_Y || delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
-      return hit.point.y + 0.055;
+      return hit.point.y;
     }
 
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
@@ -2535,13 +2538,16 @@ export class NightEngine {
     if (this.phase === "title" || this.phase === "brief" || this.phase === "cine" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") {
       this.speed = 0;
       this.gait = "idle";
-      if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") stepMarius(this.marius, "idle", dt, this.life);
+      if (this.phase === "death") stepMarius(this.marius, "die", dt, this.life);
+      else if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") stepMarius(this.marius, "idle", dt, this.life);
       return;
     }
     if (this.note || this.line || this.blurb || this.aside || this.lockOpen || this.qte > 0 || this.mapOpen || this.loadName || this.invOpen) {
       this.speed = 0;
-      this.gait = "idle";
-      stepMarius(this.marius, "idle", 0, this.life);
+      this.gait = this.phoneCallHurt ? "hurt" : "idle";
+      // Keep the phone-call injured-idle clip advancing and looping until the
+      // player dismisses the call dialogue.
+      stepMarius(this.marius, this.phoneCallHurt ? "hurt" : "idle", dt, this.life);
       return;
     }
     if (this.shoveLeft > 0) {
@@ -2898,19 +2904,26 @@ export class NightEngine {
     }
     const orbit = this.bodyYaw + Math.PI + this.lookYaw;
     const side = this.bodyYaw + this.lookYaw;
-    const horiz = 3.4 * Math.cos(this.pitch);
+    // Give the full 2.2 m Kiko model room in the 4:3 mobile viewport.
+    // The old 3.4 m boom cropped the head on iPhone landscape/embedded Safari.
+    const horiz = 4.2 * Math.cos(this.pitch);
     const actorBaseY = this.player.y + this.characterOffsetY;
-    const vert = actorBaseY + 1.55 + 1.55 * Math.sin(this.pitch);
-    const targetHeight = actorBaseY + 1.3;
+    const targetHeight = actorBaseY + 1.62;
     const aimed = this.clipCamera(
       this.player.x,
       this.player.z,
       this.player.x + Math.sin(orbit) * horiz + Math.cos(side) * 0.48,
       this.player.z + Math.cos(orbit) * horiz - Math.sin(side) * 0.48,
     );
-    const behindView = Math.abs(this.lookYaw) > 1.5;
-    const lookX = this.player.x + Math.sin(this.bodyYaw) * (behindView ? -1.3 : 1.5);
-    const lookZ = this.player.z + Math.cos(this.bodyYaw) * (behindView ? -1.3 : 1.5);
+    const cameraGap = Math.hypot(aimed.x - this.player.x, aimed.z - this.player.z);
+    const normalCameraHeight = actorBaseY + 2.25 + 1.55 * Math.sin(this.pitch);
+    // In a narrow corridor the only clear camera point may be close to a wall.
+    // Raise it above waist-height props, and never allow it to sit inside Kiko.
+    const vert = cameraGap < 1.55 ? actorBaseY + 3.0 : normalCameraHeight;
+    // Always track the player's torso, not a point far in front of him.
+    // The camera solver may move to either shoulder or the front in tight areas.
+    const lookX = this.player.x;
+    const lookZ = this.player.z;
     if (!this.camSettled) {
       this.camAt.set(aimed.x, vert, aimed.z);
       this.camLook.set(lookX, targetHeight, lookZ);
@@ -2943,29 +2956,61 @@ export class NightEngine {
     const dz = cz - pz;
     const max = Math.hypot(dx, dz);
     if (max < 0.2) return { x: cx, z: cz };
-    const ux = dx / max;
-    const uz = dz / max;
-    let limit = max;
-    for (const block of this.blocks) {
-      const minX = block.x - 0.15;
-      const maxX = block.x + block.w + 0.15;
-      const minZ = block.z - 0.15;
-      const maxZ = block.z + block.d + 0.15;
-      const invX = 1 / (Math.abs(ux) < 1e-6 ? 1e-6 * (ux < 0 ? -1 : 1) : ux);
-      const invZ = 1 / (Math.abs(uz) < 1e-6 ? 1e-6 * (uz < 0 ? -1 : 1) : uz);
-      let tmin = 0;
-      let tmax = limit;
-      const tx1 = (minX - px) * invX;
-      const tx2 = (maxX - px) * invX;
-      tmin = Math.max(tmin, Math.min(tx1, tx2));
-      tmax = Math.min(tmax, Math.max(tx1, tx2));
-      const tz1 = (minZ - pz) * invZ;
-      const tz2 = (maxZ - pz) * invZ;
-      tmin = Math.max(tmin, Math.min(tz1, tz2));
-      tmax = Math.min(tmax, Math.max(tz1, tz2));
-      if (tmax >= tmin && tmin > 0.05 && tmin < limit) limit = Math.max(0.2, tmin - 0.08);
+
+    const baseAngle = Math.atan2(dz, dx);
+    // Keep the camera outside the player's body. In narrow streets or indoors,
+    // a straight rear boom may hit a wall; choose the clearest shoulder angle
+    // instead of collapsing the camera to 20 cm behind Kiko (first-person view).
+    const offsets = [0, 0.65, -0.65, 1.3, -1.3, 1.95, -1.95, 2.6, -2.6, Math.PI];
+    const minimumBodyClearance = 1.55;
+    let best = { x: cx, z: cz };
+    let bestScore = -Infinity;
+    let bestDistance = -1;
+
+    for (const offset of offsets) {
+      const angle = baseAngle + offset;
+      const ux = Math.cos(angle);
+      const uz = Math.sin(angle);
+      let limit = max;
+
+      for (const block of this.blocks) {
+        const minX = block.x - 0.15;
+        const maxX = block.x + block.w + 0.15;
+        const minZ = block.z - 0.15;
+        const maxZ = block.z + block.d + 0.15;
+        const invX = 1 / (Math.abs(ux) < 1e-6 ? 1e-6 * (ux < 0 ? -1 : 1) : ux);
+        const invZ = 1 / (Math.abs(uz) < 1e-6 ? 1e-6 * (uz < 0 ? -1 : 1) : uz);
+        let tmin = 0;
+        let tmax = limit;
+        const tx1 = (minX - px) * invX;
+        const tx2 = (maxX - px) * invX;
+        tmin = Math.max(tmin, Math.min(tx1, tx2));
+        tmax = Math.min(tmax, Math.max(tx1, tx2));
+        const tz1 = (minZ - pz) * invZ;
+        const tz2 = (maxZ - pz) * invZ;
+        tmin = Math.max(tmin, Math.min(tz1, tz2));
+        tmax = Math.min(tmax, Math.max(tz1, tz2));
+        if (tmax >= tmin && tmin > 0.05 && tmin < limit) {
+          limit = Math.max(0, tmin - 0.14);
+        }
+      }
+
+      const distance = Math.max(0, limit);
+      // Strongly prefer a camera point beyond the character capsule; among
+      // those, prefer the longest unobstructed view and the smallest orbit shift.
+      const clearanceBonus = distance >= minimumBodyClearance ? 100 : distance * 10;
+      const score = clearanceBonus + distance - Math.abs(offset) * 0.45;
+      if (score > bestScore || (score === bestScore && distance > bestDistance)) {
+        bestScore = score;
+        bestDistance = distance;
+        best = { x: px + ux * distance, z: pz + uz * distance };
+      }
     }
-    return { x: px + ux * limit, z: pz + uz * limit };
+
+    // If every horizontal route is blocked, retain the least-obstructed
+    // point; updateCamera raises the boom above the nearby collision instead
+    // of placing the near plane inside the player.
+    return best;
   }
 
   private pollPad(dt: number) {

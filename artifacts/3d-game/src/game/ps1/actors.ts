@@ -10,11 +10,15 @@ export type Actor = {
   teeth: THREE.Group;
   spare: THREE.Group;
   body?: THREE.Object3D;
+  groundOffset?: THREE.Group;
+  groundFeet?: [THREE.Bone, THREE.Bone];
+  groundSoleOffset?: number;
   rig?: MariusRig;
   mixer?: THREE.AnimationMixer;
   actions?: Record<string, THREE.AnimationAction>;
   clip?: string;
   clipScale?: number;
+  walkTime?: number;
   phase?: number;
 };
 
@@ -397,6 +401,8 @@ function playOnce(actor: Actor, name: string) {
   if (previous && previous !== name && actions[previous]) actions[previous].fadeOut(0.08);
   const next = actions[name];
   next.reset();
+  next.setLoop(THREE.LoopOnce, 1);
+  next.clampWhenFinished = true;
   next.fadeIn(0.05);
   next.play();
   next.timeScale = 1;
@@ -422,10 +428,48 @@ function playGait(actor: Actor, name: string, scale: number) {
   actor.clipScale = scale;
 }
 
+function alignKikoFootBonesToGround(actor: Actor) {
+  const offsetGroup = actor.groundOffset;
+  const feet = actor.groundFeet;
+  if (!offsetGroup || !feet || actor.groundSoleOffset === undefined) return;
+
+  // Read only the two animated foot joints. The animated GLB lives inside a
+  // separate holder group, so this ground correction never edits transforms
+  // controlled by the AnimationMixer.
+  actor.root.updateWorldMatrix(true, true);
+  const leftWorld = feet[0].getWorldPosition(new THREE.Vector3());
+  const rightWorld = feet[1].getWorldPosition(new THREE.Vector3());
+  const leftLocal = actor.root.worldToLocal(leftWorld);
+  const rightLocal = actor.root.worldToLocal(rightWorld);
+  const lowestFootJoint = Math.min(leftLocal.y, rightLocal.y);
+  const targetSoleY = lowestFootJoint + actor.groundSoleOffset;
+  if (!Number.isFinite(targetSoleY)) return;
+  offsetGroup.position.y = -targetSoleY;
+  actor.root.updateWorldMatrix(true, true);
+}
+
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   if (actor.mixer && actor.actions) {
+    if (gait === "die") {
+      if (actor.actions.die) playOnce(actor, "die");
+      else if (actor.actions.idle) playGait(actor, "idle", 1);
+      if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
+      alignKikoFootBonesToGround(actor);
+      return;
+    }
+
     const critical = life < 20 && Boolean(actor.actions.hurt);
-    const gaitName = critical && gait === "run" ? "walk" : gait;
+    if (gait === "walk") actor.walkTime = (actor.walkTime ?? 0) + dt;
+    else if (gait !== "idle") actor.walkTime = 0;
+
+    // Alternate the two supplied forward-walk clips occasionally.
+    const gaitName =
+      gait === "walk" && actor.actions.walkAlt && Math.floor((actor.walkTime ?? 0) / 5) % 2 === 1
+        ? "walkAlt"
+        : critical && gait === "run"
+          ? "walk"
+          : gait;
+
     if (gaitName === "idle" && !actor.actions.idle) {
       const previous = actor.clip?.split("@")[0];
       if (previous && actor.actions[previous]) actor.actions[previous].fadeOut(0.12);
@@ -443,6 +487,7 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
     if (name === "shove") playOnce(actor, "shove");
     else if (actor.actions[name]) playGait(actor, name, 1);
     if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
+    alignKikoFootBonesToGround(actor);
     return;
   }
   if (gait === "shove") {
@@ -451,79 +496,259 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   }
   const rate = gait === "run" ? 1.45 : gait === "walk" ? 0.95 : gait === "sneak" ? 0.7 : 0;
   actor.phase = (actor.phase ?? 0) + dt * rate;
-  gaitPose(actor, gait, actor.phase ?? 0);
+  gaitPose(actor, gait === "die" ? "idle" : gait, actor.phase ?? 0);
+}
+
+function kikoActionKey(name: string): string | null {
+  const label = name.toLowerCase();
+  if (/dying|death|^die/.test(label)) return "die";
+  if (/injur|hurt|pain/.test(label)) return "hurt";
+  if (/crouch|sneak/.test(label)) return "sneak";
+  if (/backward|backwards|reverse/.test(label)) return "back";
+  if (/running|^run/.test(label)) return "run";
+  if (/standard[ _-]*walk/.test(label)) return "walkAlt";
+  if (/walking|^walk/.test(label)) return "walk";
+  if (/idle|rest/.test(label)) return "idle";
+  return null;
+}
+
+function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  model.traverse((object) => {
+    const skinned = object as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh) skinned.skeleton.update();
+  });
+
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  let boneCount = 0;
+  model.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (!bone.isBone) return;
+    bone.getWorldPosition(point);
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return;
+    bounds.expandByPoint(point);
+    boneCount += 1;
+  });
+
+  return boneCount > 1 ? bounds : new THREE.Box3();
+}
+
+function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
+    mesh.skeleton.update();
+    const position = mesh.geometry.getAttribute("position");
+    if (!position) return;
+    for (let index = 0; index < position.count; index += 1) {
+      mesh.getVertexPosition(index, point);
+      point.applyMatrix4(mesh.matrixWorld);
+      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        bounds.expandByPoint(point);
+      }
+    }
+  });
+  return bounds;
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
-  const height = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(height) || height < 0.2) {
-    throw new Error("Das Kiko-Modell hat keine gültige Körperhöhe.");
-  }
-  const idle = clips.find((clip) => /idle|idel/i.test(clip.name));
-  const walk = clips.find((clip) => /walk/i.test(clip.name));
-  const run = clips.find((clip) => /run/i.test(clip.name));
-  if (!walk || !run) {
-    throw new Error("Das Kiko-Modell braucht je eine Geh- und Laufanimation.");
+  // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
+  // the Armature node. Do not rotate the GLB scene a second time here.
+  model.updateWorldMatrix(true, true);
+  const sourceRigBounds = getKikoRigBounds(model);
+  const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
+  const measuredHeight = sourceRigSize.y;
+  const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
+
+  const mapped = new Map<string, THREE.AnimationClip>();
+  for (const clip of clips) {
+    const key = kikoActionKey(clip.name);
+    if (!key) continue;
+    // The game moves the character root itself; keep Mixamo Hips X/Z in-place.
+    lockHips(clip);
+    if (!mapped.has(key)) mapped.set(key, clip);
   }
 
-  // Match the exact body height of the Kiko mannequin embedded in the map.
+  const idle = mapped.get("idle");
+  const walk = mapped.get("walk") ?? mapped.get("walkAlt");
+  const run = mapped.get("run");
+  if (!idle || !walk || !run) {
+    const found = clips.map((clip) => clip.name).join(", ");
+    throw new Error(`Kiko v5 benötigt Idle, Walking und Running. Gefunden: ${found || "keine Animationen"}`);
+  }
+
+  // Match the exact body height of the Kiko mannequin embedded in each map.
   const fittedHeight = Number.isFinite(targetHeight) && targetHeight >= 1.8 && targetHeight <= 3.0
     ? targetHeight
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
-  const bounds = new THREE.Box3().setFromObject(model);
-  model.position.y -= bounds.min.y;
+  model.updateWorldMatrix(true, true);
+  // Align the rendered skin—not the skeleton's lowest bone—to the floor.
+  // Mixamo rigs can keep the foot bones above the actual sole vertices, which
+  // made Kiko visibly hover when we used the rig bounds here.
+  const fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+  if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
+    model.position.y -= fittedMeshBounds.min.y;
+  }
+  model.visible = true;
   model.updateMatrixWorld(true);
   model.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
+    mesh.visible = true;
     mesh.frustumCulled = false;
-    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const standard = material as THREE.MeshStandardMaterial;
-      standard.fog = true;
-      if ("metalness" in standard) standard.metalness = 0;
-      if ("roughness" in standard) standard.roughness = 1;
-      // Kiko's clothing atlas contains semi-transparent pixels at seams.
-      // Treat the clothing as a solid opaque surface so black holes/tears do
-      // not appear through the trousers in the PS1 renderer.
-      standard.transparent = false;
-      standard.opacity = 1;
-      standard.alphaTest = 0;
-      standard.depthWrite = true;
-      standard.side = THREE.DoubleSide;
-      applyPs1(standard);
-      if (standard.map) {
-        standard.map.colorSpace = THREE.SRGBColorSpace;
-        standard.map.magFilter = THREE.NearestFilter;
-        standard.map.minFilter = THREE.LinearMipmapLinearFilter;
-        standard.map.generateMipmaps = true;
-        standard.map.needsUpdate = true;
+    mesh.renderOrder = 2;
+
+    const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const gameMaterials = sourceMaterials.map((source) => {
+      const gltfMaterial = source as THREE.MeshStandardMaterial;
+      const material = new THREE.MeshLambertMaterial({
+        map: gltfMaterial.map ?? null,
+        color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
+        vertexColors: mesh.geometry.hasAttribute("color"),
+        flatShading: true,
+        dithering: true,
+        transparent: false,
+        opacity: 1,
+        alphaTest: 0,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+      });
+      material.fog = true;
+      if (material.map) {
+        material.map.colorSpace = THREE.SRGBColorSpace;
+        material.map.magFilter = THREE.NearestFilter;
+        material.map.minFilter = THREE.NearestFilter;
+        material.map.generateMipmaps = false;
+        material.map.needsUpdate = true;
       }
-    }
+      applyPs1(material);
+      return material;
+    });
+    mesh.material = Array.isArray(mesh.material) ? gameMaterials : gameMaterials[0];
   });
 
   kikoTemplate = model;
-  kikoClips = idle ? [idle, walk, run] : [walk, run];
+  kikoClips = [...mapped.values()];
 }
 
 function makeKiko(): Actor {
   if (!kikoTemplate || kikoClips.length < 2) {
-    throw new Error("Die Kiko-Figur muss vor dem Spielstart geladen werden.");
+    throw new Error("Die neue Kiko-Figur muss vor dem Spielstart geladen werden.");
   }
-  const root = new THREE.Group();
+
   const body = cloneSkeleton(kikoTemplate);
-  root.add(body);
+  body.updateWorldMatrix(true, true);
+  const rigBounds = getKikoRigBounds(body);
+  const meshBounds = getKikoSkinnedMeshBounds(body);
+  const rigHeight = rigBounds.getSize(new THREE.Vector3()).y;
+  const meshSize = meshBounds.getSize(new THREE.Vector3());
+  const meshHeight = meshSize.y;
+  console.info("[KIKO] Runtime model bounds", {
+    rigHeight: Number(rigHeight.toFixed(3)),
+    meshHeight: Number(meshHeight.toFixed(3)),
+    meshWidth: Number(meshSize.x.toFixed(3)),
+    meshDepth: Number(meshSize.z.toFixed(3)),
+    texture: body.getObjectByProperty("isMesh", true) !== undefined,
+  });
+
+  // Always render the imported Kiko GLB. The old proxy fallback hid a valid
+  // textured model whenever Three.js measured the deformed skin bounds before
+  // the first animation update; that is why the blocky placeholder appeared.
+  let skinnedMeshCount = 0;
+  body.visible = true;
+  body.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isMesh) return;
+    mesh.visible = true;
+    mesh.frustumCulled = false;
+    if (mesh.isSkinnedMesh) skinnedMeshCount += 1;
+  });
+  if (skinnedMeshCount === 0) {
+    throw new Error("Kiko GLB enthält kein sichtbares SkinnedMesh. Das Spiel startet nicht mit dem alten Platzhalter.");
+  }
+  if (
+    rigBounds.isEmpty() ||
+    !Number.isFinite(rigHeight) ||
+    rigHeight < 1.0 ||
+    meshBounds.isEmpty() ||
+    !Number.isFinite(meshHeight) ||
+    meshHeight < 0.2
+  ) {
+    console.warn("[KIKO] Ungewöhnliche Laufzeit-Meshgrenzen; das originale GLB wird trotzdem angezeigt.", {
+      rigHeight,
+      meshHeight,
+      skinnedMeshCount,
+    });
+  }
+
+  const root = new THREE.Group();
+  const groundOffset = new THREE.Group();
+  groundOffset.name = "Kiko Animated Ground Offset";
+  groundOffset.add(body);
+  root.add(groundOffset);
   const mixer = new THREE.AnimationMixer(body);
-  const actions = Object.fromEntries(
-    kikoClips.map((clip) => {
-      const name = /run/i.test(clip.name) ? "run" : /walk/i.test(clip.name) ? "walk" : "idle";
-      return [name, mixer.clipAction(clip)];
-    }),
-  );
+  const actions: Record<string, THREE.AnimationAction> = {};
+  for (const clip of kikoClips) {
+    const key = kikoActionKey(clip.name);
+    if (!key) continue;
+    actions[key] = mixer.clipAction(clip);
+    if (key === "die") {
+      actions[key].setLoop(THREE.LoopOnce, 1);
+      actions[key].clampWhenFinished = true;
+    }
+  }
+
+  // All non-death locomotion clips loop; specifically keep the injured phone
+  // idle playing continuously while the call dialogue is open.
+  for (const [name, action] of Object.entries(actions)) {
+    if (name === "die") continue;
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.clampWhenFinished = false;
+  }
+  const initialAction = actions.idle ?? actions.walk ?? actions.run;
+  initialAction?.reset().play();
+  mixer.update(0);
+
+  // Find the actual Mixamo foot joints once. Their small joint-to-sole offset
+  // is sampled from the original textured shoe mesh, then reused at runtime.
+  const bones: THREE.Bone[] = [];
+  body.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (bone.isBone) bones.push(bone);
+  });
+  const normalizeBoneName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const leftFoot = bones.find((bone) => /leftfoot/.test(normalizeBoneName(bone.name)));
+  const rightFoot = bones.find((bone) => /rightfoot/.test(normalizeBoneName(bone.name)));
+  let groundFeet: [THREE.Bone, THREE.Bone] | undefined;
+  let groundSoleOffset: number | undefined;
+  if (leftFoot && rightFoot) {
+    root.updateWorldMatrix(true, true);
+    const skinBounds = getKikoSkinnedMeshBounds(body);
+    const leftLocal = root.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
+    const rightLocal = root.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
+    const lowestJoint = Math.min(leftLocal.y, rightLocal.y);
+    if (!skinBounds.isEmpty() && Number.isFinite(skinBounds.min.y) && Number.isFinite(lowestJoint)) {
+      groundFeet = [leftFoot, rightFoot];
+      groundSoleOffset = skinBounds.min.y - lowestJoint;
+      groundOffset.position.y = -skinBounds.min.y;
+      root.updateWorldMatrix(true, true);
+    }
+  } else {
+    console.warn("[KIKO] Mixamo LeftFoot/RightFoot bones not found; keeping authored GLB floor position.");
+  }
+
   const empty = () => new THREE.Group();
   return {
     root,
     body,
+    groundOffset: groundFeet ? groundOffset : undefined,
+    groundFeet,
+    groundSoleOffset,
     arms: [empty(), empty()],
     legs: [empty(), empty()],
     teeth: empty(),
@@ -747,7 +972,7 @@ function walkFrame(phase: number) {
   return o as typeof a;
 }
 
-export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "shove";
+export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "hurt" | "shove" | "die";
 
 export function gaitPose(actor: Actor, gait: Gait, phase: number) {
   const rig = actor.rig;
