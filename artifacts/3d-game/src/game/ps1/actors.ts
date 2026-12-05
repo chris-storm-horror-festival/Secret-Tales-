@@ -15,6 +15,7 @@ export type Actor = {
   actions?: Record<string, THREE.AnimationAction>;
   clip?: string;
   clipScale?: number;
+  walkTime?: number;
   phase?: number;
 };
 
@@ -397,6 +398,8 @@ function playOnce(actor: Actor, name: string) {
   if (previous && previous !== name && actions[previous]) actions[previous].fadeOut(0.08);
   const next = actions[name];
   next.reset();
+  next.setLoop(THREE.LoopOnce, 1);
+  next.clampWhenFinished = true;
   next.fadeIn(0.05);
   next.play();
   next.timeScale = 1;
@@ -424,8 +427,25 @@ function playGait(actor: Actor, name: string, scale: number) {
 
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   if (actor.mixer && actor.actions) {
+    if (gait === "die") {
+      if (actor.actions.die) playOnce(actor, "die");
+      else if (actor.actions.idle) playGait(actor, "idle", 1);
+      if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
+      return;
+    }
+
     const critical = life < 20 && Boolean(actor.actions.hurt);
-    const gaitName = critical && gait === "run" ? "walk" : gait;
+    if (gait === "walk") actor.walkTime = (actor.walkTime ?? 0) + dt;
+    else if (gait !== "idle") actor.walkTime = 0;
+
+    // Alternate the two supplied forward-walk clips occasionally.
+    const gaitName =
+      gait === "walk" && actor.actions.walkAlt && Math.floor((actor.walkTime ?? 0) / 5) % 2 === 1
+        ? "walkAlt"
+        : critical && gait === "run"
+          ? "walk"
+          : gait;
+
     if (gaitName === "idle" && !actor.actions.idle) {
       const previous = actor.clip?.split("@")[0];
       if (previous && actor.actions[previous]) actor.actions[previous].fadeOut(0.12);
@@ -451,22 +471,44 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   }
   const rate = gait === "run" ? 1.45 : gait === "walk" ? 0.95 : gait === "sneak" ? 0.7 : 0;
   actor.phase = (actor.phase ?? 0) + dt * rate;
-  gaitPose(actor, gait, actor.phase ?? 0);
+  gaitPose(actor, gait === "die" ? "idle" : gait, actor.phase ?? 0);
+}
+
+function kikoActionKey(name: string): string | null {
+  const label = name.toLowerCase();
+  if (/dying|death|^die/.test(label)) return "die";
+  if (/injur|hurt|pain/.test(label)) return "hurt";
+  if (/crouch|sneak/.test(label)) return "sneak";
+  if (/backward|backwards|reverse/.test(label)) return "back";
+  if (/running|^run/.test(label)) return "run";
+  if (/standard[ _-]*walk/.test(label)) return "walkAlt";
+  if (/walking|^walk/.test(label)) return "walk";
+  if (/idle|rest/.test(label)) return "idle";
+  return null;
 }
 
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
   const height = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
   if (!Number.isFinite(height) || height < 0.2) {
-    throw new Error("Das Kiko-Modell hat keine gültige Körperhöhe.");
-  }
-  const idle = clips.find((clip) => /idle|idel/i.test(clip.name));
-  const walk = clips.find((clip) => /walk/i.test(clip.name));
-  const run = clips.find((clip) => /run/i.test(clip.name));
-  if (!walk || !run) {
-    throw new Error("Das Kiko-Modell braucht je eine Geh- und Laufanimation.");
+    throw new Error("Das neue Kiko-Mixamo-Modell hat keine gültige Körperhöhe.");
   }
 
-  // Match the exact body height of the Kiko mannequin embedded in the map.
+  const mapped = new Map<string, THREE.AnimationClip>();
+  for (const clip of clips) {
+    const key = kikoActionKey(clip.name);
+    if (!key) continue;
+    if (!mapped.has(key)) mapped.set(key, clip);
+  }
+
+  const idle = mapped.get("idle");
+  const walk = mapped.get("walk") ?? mapped.get("walkAlt");
+  const run = mapped.get("run");
+  if (!idle || !walk || !run) {
+    const found = clips.map((clip) => clip.name).join(", ");
+    throw new Error(`Kiko v5 benötigt Idle, Walking und Running. Gefunden: ${found || "keine Animationen"}`);
+  }
+
+  // Match the exact body height of the Kiko mannequin embedded in each map.
   const fittedHeight = Number.isFinite(targetHeight) && targetHeight >= 1.8 && targetHeight <= 3.0
     ? targetHeight
     : 2.2;
@@ -483,9 +525,6 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       standard.fog = true;
       if ("metalness" in standard) standard.metalness = 0;
       if ("roughness" in standard) standard.roughness = 1;
-      // Kiko's clothing atlas contains semi-transparent pixels at seams.
-      // Treat the clothing as a solid opaque surface so black holes/tears do
-      // not appear through the trousers in the PS1 renderer.
       standard.transparent = false;
       standard.opacity = 1;
       standard.alphaTest = 0;
@@ -503,23 +542,27 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   });
 
   kikoTemplate = model;
-  kikoClips = idle ? [idle, walk, run] : [walk, run];
+  kikoClips = [...mapped.values()];
 }
 
 function makeKiko(): Actor {
   if (!kikoTemplate || kikoClips.length < 2) {
-    throw new Error("Die Kiko-Figur muss vor dem Spielstart geladen werden.");
+    throw new Error("Die neue Kiko-Figur muss vor dem Spielstart geladen werden.");
   }
   const root = new THREE.Group();
   const body = cloneSkeleton(kikoTemplate);
   root.add(body);
   const mixer = new THREE.AnimationMixer(body);
-  const actions = Object.fromEntries(
-    kikoClips.map((clip) => {
-      const name = /run/i.test(clip.name) ? "run" : /walk/i.test(clip.name) ? "walk" : "idle";
-      return [name, mixer.clipAction(clip)];
-    }),
-  );
+  const actions: Record<string, THREE.AnimationAction> = {};
+  for (const clip of kikoClips) {
+    const key = kikoActionKey(clip.name);
+    if (!key) continue;
+    actions[key] = mixer.clipAction(clip);
+    if (key === "die") {
+      actions[key].setLoop(THREE.LoopOnce, 1);
+      actions[key].clampWhenFinished = true;
+    }
+  }
   const empty = () => new THREE.Group();
   return {
     root,
@@ -747,7 +790,7 @@ function walkFrame(phase: number) {
   return o as typeof a;
 }
 
-export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "shove";
+export type Gait = "idle" | "sneak" | "walk" | "back" | "run" | "shove" | "die";
 
 export function gaitPose(actor: Actor, gait: Gait, phase: number) {
   const rig = actor.rig;
