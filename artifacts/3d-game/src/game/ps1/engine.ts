@@ -2535,7 +2535,8 @@ export class NightEngine {
     if (this.phase === "title" || this.phase === "brief" || this.phase === "cine" || this.phase === "death" || this.phase === "fired" || this.phase === "dawn") {
       this.speed = 0;
       this.gait = "idle";
-      if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") stepMarius(this.marius, "idle", dt, this.life);
+      if (this.phase === "death") stepMarius(this.marius, "die", dt, this.life);
+      else if (this.phase === "title" || this.phase === "brief" || this.phase === "cine") stepMarius(this.marius, "idle", dt, this.life);
       return;
     }
     if (this.note || this.line || this.blurb || this.aside || this.lockOpen || this.qte > 0 || this.mapOpen || this.loadName || this.invOpen) {

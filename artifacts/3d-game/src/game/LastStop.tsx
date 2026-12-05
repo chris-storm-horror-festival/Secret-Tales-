@@ -852,8 +852,8 @@ export function LastStop() {
           await paint("Epilog – Testkarte laden", 6);
           const map = await loadModel(loader, "/models/epilog-map-demo.glb", 8, 48);
           if (dead) return;
-          await paint("Kiko vorbereiten", 58);
-          const character = await loadModel(loader, "/models/kiko-player.glb", 60, 34);
+          await paint("Kiko v5 mit Mixamo-Animationen laden", 58);
+          const character = await loadModel(loader, "/models/kiko-v5.glb", 60, 34);
           if (dead) return;
           const mapPack = prepareEpilog(map.scene);
           installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
@@ -873,8 +873,8 @@ export function LastStop() {
             42,
           );
           if (dead) return;
-          await paint("Figur Kiko", 54);
-          const character = await loadModel(loader, "/models/kiko-player.glb", 56, 36);
+          await paint("Neue Kiko-Figur und Bewegungen laden", 54);
+          const character = await loadModel(loader, "/models/kiko-v5.glb", 56, 36);
           if (dead) return;
           const mapPack = prepareKatzenelnbogen(map.scene);
           installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);

@@ -142,6 +142,13 @@ jobs:
           cp "../../Epilog Map (Demo).glb" public/models/epilog-map-demo.glb
           ls -lh public/models/epilog-map-demo.glb
 
+      - name: Prepare Kiko v5 Mixamo rig, textures and animations
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends blender
+          blender --background --python scripts/prepare-kiko-v5.py
+          ls -lh artifacts/3d-game/public/models/kiko-v5.glb
+
       - name: Type-check TypeScript workspace
         run: pnpm run typecheck
 
