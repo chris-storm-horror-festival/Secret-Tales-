@@ -10,6 +10,9 @@ export type Actor = {
   teeth: THREE.Group;
   spare: THREE.Group;
   body?: THREE.Object3D;
+  groundOffset?: THREE.Group;
+  groundFeet?: [THREE.Bone, THREE.Bone];
+  groundSoleOffset?: number;
   rig?: MariusRig;
   mixer?: THREE.AnimationMixer;
   actions?: Record<string, THREE.AnimationAction>;
@@ -425,12 +428,33 @@ function playGait(actor: Actor, name: string, scale: number) {
   actor.clipScale = scale;
 }
 
+function alignKikoFootBonesToGround(actor: Actor) {
+  const offsetGroup = actor.groundOffset;
+  const feet = actor.groundFeet;
+  if (!offsetGroup || !feet || actor.groundSoleOffset === undefined) return;
+
+  // Read only the two animated foot joints. The animated GLB lives inside a
+  // separate holder group, so this ground correction never edits transforms
+  // controlled by the AnimationMixer.
+  actor.root.updateWorldMatrix(true, true);
+  const leftWorld = feet[0].getWorldPosition(new THREE.Vector3());
+  const rightWorld = feet[1].getWorldPosition(new THREE.Vector3());
+  const leftLocal = actor.root.worldToLocal(leftWorld);
+  const rightLocal = actor.root.worldToLocal(rightWorld);
+  const lowestFootJoint = Math.min(leftLocal.y, rightLocal.y);
+  const targetSoleY = lowestFootJoint + actor.groundSoleOffset;
+  if (!Number.isFinite(targetSoleY)) return;
+  offsetGroup.position.y = -targetSoleY;
+  actor.root.updateWorldMatrix(true, true);
+}
+
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   if (actor.mixer && actor.actions) {
     if (gait === "die") {
       if (actor.actions.die) playOnce(actor, "die");
       else if (actor.actions.idle) playGait(actor, "idle", 1);
       if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
+      alignKikoFootBonesToGround(actor);
       return;
     }
 
@@ -463,6 +487,7 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
     if (name === "shove") playOnce(actor, "shove");
     else if (actor.actions[name]) playGait(actor, name, 1);
     if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
+    alignKikoFootBonesToGround(actor);
     return;
   }
   if (gait === "shove") {
@@ -662,7 +687,10 @@ function makeKiko(): Actor {
   }
 
   const root = new THREE.Group();
-  root.add(body);
+  const groundOffset = new THREE.Group();
+  groundOffset.name = "Kiko Animated Ground Offset";
+  groundOffset.add(body);
+  root.add(groundOffset);
   const mixer = new THREE.AnimationMixer(body);
   const actions: Record<string, THREE.AnimationAction> = {};
   for (const clip of kikoClips) {
@@ -686,17 +714,49 @@ function makeKiko(): Actor {
   initialAction?.reset().play();
   mixer.update(0);
 
-  // The idle pose can lift the feet slightly away from the rest-pose bounds.
-  // Re-align the cloned, actually animated skin so both soles touch world Y=0.
-  const idleBounds = getKikoSkinnedMeshBounds(body);
-  if (!idleBounds.isEmpty() && Number.isFinite(idleBounds.min.y)) {
-    body.position.y -= idleBounds.min.y;
+  // Find the actual Mixamo foot joints once. Their small joint-to-sole offset
+  // is sampled from the original textured shoe mesh, then reused at runtime.
+  const bones: THREE.Bone[] = [];
+  body.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (bone.isBone) bones.push(bone);
+  });
+  const normalizeBoneName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const leftFoot = bones.find((bone) => /leftfoot/.test(normalizeBoneName(bone.name)));
+  const rightFoot = bones.find((bone) => /rightfoot/.test(normalizeBoneName(bone.name)));
+  let groundFeet: [THREE.Bone, THREE.Bone] | undefined;
+  let groundSoleOffset: number | undefined;
+  if (leftFoot && rightFoot) {
     body.updateWorldMatrix(true, true);
+    const skinBounds = getKikoSkinnedMeshBounds(body);
+    const rootIdentity = new THREE.Group();
+    rootIdentity.add(groundOffset);
+    rootIdentity.updateWorldMatrix(true, true);
+    const leftLocal = rootIdentity.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
+    const rightLocal = rootIdentity.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
+    const lowestJoint = Math.min(leftLocal.y, rightLocal.y);
+    if (!skinBounds.isEmpty() && Number.isFinite(skinBounds.min.y) && Number.isFinite(lowestJoint)) {
+      groundFeet = [leftFoot, rightFoot];
+      groundSoleOffset = skinBounds.min.y - lowestJoint;
+      groundOffset.position.y = -skinBounds.min.y;
+      rootIdentity.remove(groundOffset);
+      root.add(groundOffset);
+      root.updateWorldMatrix(true, true);
+    } else {
+      rootIdentity.remove(groundOffset);
+      root.add(groundOffset);
+    }
+  } else {
+    console.warn("[KIKO] Mixamo LeftFoot/RightFoot bones not found; keeping authored GLB floor position.");
   }
+
   const empty = () => new THREE.Group();
   return {
     root,
     body,
+    groundOffset: groundFeet ? groundOffset : undefined,
+    groundFeet,
+    groundSoleOffset,
     arms: [empty(), empty()],
     legs: [empty(), empty()],
     teeth: empty(),
