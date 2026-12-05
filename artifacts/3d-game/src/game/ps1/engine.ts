@@ -394,6 +394,7 @@ export class NightEngine {
   private customer: Actor | null = null;
   private reflection: Actor | null = null;
   private player = new THREE.Vector3(0, 0, 6.6);
+  private verticalVelocity = 0;
   private fluor: THREE.PointLight;
   private sodium: THREE.PointLight;
   private torch: THREE.SpotLight;
@@ -700,7 +701,8 @@ export class NightEngine {
     this.marius.root.add(this.torch);
     this.marius.root.add(this.torch.target);
     this.place(this.marius, this.spawnX, this.spawnZ, this.spawnYaw);
-    this.player.set(this.spawnX, this.groundHeightAt(this.spawnX, this.spawnZ, this.spawnY), this.spawnZ);
+    this.player.set(this.spawnX, this.spawnY, this.spawnZ);
+    this.verticalVelocity = 0;
     this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
     this.bodyYaw = this.spawnYaw;
     this.cullFog();
@@ -1537,6 +1539,72 @@ export class NightEngine {
     return climbY === null ? bestY : Math.max(climbY, bestY);
   }
 
+  private groundSurfaceYAt(x: number, z: number, fromY: number): number | null {
+    if (!this.walkables.length && !this.roadSurfaces.length) return null;
+
+    // Gravity needs to see a floor farther below the player than the normal
+    // step-down limit. This lets Kiko fall from ledges or a raised spawn marker
+    // instead of being held at the previous Y position.
+    const maxDrop = 12;
+    this.groundRaycaster.near = 0;
+    this.groundRaycaster.far = MAX_STEP_UP + maxDrop;
+    this.groundRaycaster.set(this.groundOrigin.set(x, fromY + MAX_STEP_UP, z), this.groundDown);
+
+    let bestY = -Infinity;
+    const inspect = (surfaces: THREE.Object3D[]) => {
+      if (!surfaces.length) return;
+      const hits = this.groundRaycaster.intersectObjects(surfaces, false);
+      for (const hit of hits) {
+        if (!hit.face) continue;
+        const normal = hit.face.normal
+          .clone()
+          .applyMatrix3(this.groundNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+          .normalize();
+        if (Math.abs(normal.y) < MIN_GROUND_NORMAL_Y) continue;
+        if (hit.point.y > fromY + MAX_STEP_UP || hit.point.y < fromY - maxDrop) continue;
+        bestY = Math.max(bestY, hit.point.y);
+      }
+    };
+    inspect(this.roadSurfaces);
+    inspect(this.walkables);
+    return Number.isFinite(bestY) ? bestY : null;
+  }
+
+  private updatePlayerGravity(dt: number) {
+    if (!this.walkables.length && !this.roadSurfaces.length) {
+      this.verticalVelocity = 0;
+      return;
+    }
+
+    const groundY = this.groundSurfaceYAt(this.player.x, this.player.z, this.player.y);
+    if (groundY === null) {
+      this.verticalVelocity = Math.max(this.verticalVelocity - 18 * dt, -24);
+      this.player.y += this.verticalVelocity * dt;
+    } else {
+      const gap = this.player.y - groundY;
+      if (gap <= 0.025) {
+        // Ground contact: resolve tiny numerical gaps and stop falling.
+        this.player.y = groundY;
+        this.verticalVelocity = 0;
+      } else {
+        this.verticalVelocity = Math.max(this.verticalVelocity - 18 * dt, -24);
+        const nextY = this.player.y + this.verticalVelocity * dt;
+        if (nextY <= groundY) {
+          this.player.y = groundY;
+          this.verticalVelocity = 0;
+        } else {
+          this.player.y = nextY;
+        }
+      }
+    }
+
+    this.marius.root.position.set(
+      this.player.x,
+      this.player.y + this.characterOffsetY,
+      this.player.z,
+    );
+  }
+
   private footstepSurfaceAtPlayer(): FootstepSurface {
     this.groundRaycaster.near = 0;
     this.groundRaycaster.far = 1.6;
@@ -1582,7 +1650,17 @@ export class NightEngine {
   }
 
   private setPlayerPosition(x: number, z: number, currentY = this.player.y) {
-    this.player.set(x, this.groundHeightAt(x, z, currentY), z);
+    const groundY = this.groundHeightAt(x, z, currentY);
+    this.player.x = x;
+    this.player.z = z;
+    if (groundY >= currentY - 0.025) {
+      // Keep authored step-ups and level ground responsive.
+      this.player.y = groundY;
+      this.verticalVelocity = 0;
+    } else {
+      // Do not snap downward at ledges; let updatePlayerGravity resolve the fall.
+      this.player.y = currentY;
+    }
     this.marius.root.position.set(this.player.x, this.player.y + this.characterOffsetY, this.player.z);
   }
 
@@ -2877,10 +2955,10 @@ export class NightEngine {
       const horiz = 3.4 * Math.cos(this.pitch);
       const orbit = yaw + Math.PI;
       const toX = px + Math.sin(orbit) * horiz + Math.cos(yaw) * 0.48;
-      const toY = 1.55 + 1.55 * Math.sin(this.pitch);
+      const toY = 1.67 + 1.55 * Math.sin(this.pitch);
       const toZ = pz + Math.cos(orbit) * horiz - Math.sin(yaw) * 0.48;
       this.camera.position.set(fromX + (toX - fromX) * k, 16 + (toY - 16) * k, fromZ + (toZ - fromZ) * k);
-      this.camera.lookAt(px, 1.15, pz);
+      this.camera.lookAt(px, 1.27, pz);
       if (t >= 1) {
         this.phase = "play";
         this.camSettled = false;
@@ -2908,7 +2986,7 @@ export class NightEngine {
     // The old 3.4 m boom cropped the head on iPhone landscape/embedded Safari.
     const horiz = 4.2 * Math.cos(this.pitch);
     const actorBaseY = this.player.y + this.characterOffsetY;
-    const targetHeight = actorBaseY + 1.62;
+    const targetHeight = actorBaseY + 1.74;
     const aimed = this.clipCamera(
       this.player.x,
       this.player.z,
@@ -2916,10 +2994,10 @@ export class NightEngine {
       this.player.z + Math.cos(orbit) * horiz - Math.sin(side) * 0.48,
     );
     const cameraGap = Math.hypot(aimed.x - this.player.x, aimed.z - this.player.z);
-    const normalCameraHeight = actorBaseY + 2.25 + 1.55 * Math.sin(this.pitch);
+    const normalCameraHeight = actorBaseY + 2.40 + 1.55 * Math.sin(this.pitch);
     // In a narrow corridor the only clear camera point may be close to a wall.
     // Raise it above waist-height props, and never allow it to sit inside Kiko.
-    const vert = cameraGap < 1.55 ? actorBaseY + 3.0 : normalCameraHeight;
+    const vert = cameraGap < 1.55 ? actorBaseY + 3.15 : normalCameraHeight;
     // Always track the player's torso, not a point far in front of him.
     // The camera solver may move to either shoulder or the front in tight areas.
     const lookX = this.player.x;
@@ -3612,6 +3690,7 @@ export class NightEngine {
     this.resize();
     this.pumpLoad();
     this.movePlayer(dt);
+    this.updatePlayerGravity(dt);
     if ((this.phase === "intro" || this.phase === "play") && this.qte <= 0 && this.life > 0 && this.life < 20) {
       this.life = Math.min(20, this.life + dt * 0.7);
     }
