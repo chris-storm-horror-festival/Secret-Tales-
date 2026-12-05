@@ -133,8 +133,13 @@ def import_fbx(path: Path):
 
 
 def copy_and_retarget_action(action, label: str, source_armature, target_armature):
-    copied = action.copy()
-    copied.name = label
+    """Retarget FBX curves into a NEW Action Slot owned by the final armature.
+
+    Do not call action.copy() here. An imported FBX Action's slot remains tied
+    to the temporary imported armature; copying the Action preserves that slot.
+    Blender 4.5 can then export a perfectly named clip whose curves never bind
+    to the base rig. Rebuild the F-curves inside a fresh target-object slot.
+    """
     source_names = {normalized_bone_name(bone.name) for bone in source_armature.data.bones}
     target_lookup = {
         normalized_bone_name(bone.name): bone.name
@@ -148,25 +153,64 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
             "Mixamo bones match the base rig"
         )
 
-    curves = get_fcurves(copied)
+    source_curves = get_fcurves(action)
+    if not source_curves:
+        raise RuntimeError(f"Animation {label} has no source F-curves")
+
+    copied = bpy.data.actions.new(name=label)
+    slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
+    layer = copied.layers.new("Mixamo")
+    key_strip = layer.strips.new(type="KEYFRAME")
+    channelbag = key_strip.channelbag(slot, ensure=True)
+
     bone_curves = 0
     matched_curves = 0
     missing_names = set()
-    for curve in curves:
-        match = re.search(r'pose\.bones\["([^"]+)"\]', curve.data_path)
-        if not match:
-            continue
-        bone_curves += 1
-        source_name = match.group(1)
-        target_name = target_lookup.get(normalized_bone_name(source_name))
-        if target_name is None:
-            missing_names.add(source_name)
-            continue
-        matched_curves += 1
-        if target_name != source_name:
-            curve.data_path = curve.data_path.replace(
-                f'pose.bones["{source_name}"]',
-                f'pose.bones["{target_name}"]',
+    for source_curve in source_curves:
+        target_path = source_curve.data_path
+        match = re.search(r'pose\\.bones\\["([^"]+)"\\]', target_path)
+        if match:
+            bone_curves += 1
+            source_name = match.group(1)
+            target_name = target_lookup.get(normalized_bone_name(source_name))
+            if target_name is None:
+                missing_names.add(source_name)
+                continue
+            matched_curves += 1
+            if target_name != source_name:
+                target_path = target_path.replace(
+                    f'pose.bones["{source_name}"]',
+                    f'pose.bones["{target_name}"]',
+                )
+
+        group_name = source_curve.group.name if source_curve.group else None
+        target_curve = channelbag.fcurves.new(
+            data_path=target_path,
+            index=source_curve.array_index,
+            group_name=group_name,
+        )
+        target_curve.extrapolation = source_curve.extrapolation
+        target_curve.mute = source_curve.mute
+        target_curve.lock = source_curve.lock
+        source_points = source_curve.keyframe_points
+        target_curve.keyframe_points.add(len(source_points))
+        for source_point, target_point in zip(source_points, target_curve.keyframe_points):
+            target_point.co = source_point.co
+            target_point.interpolation = source_point.interpolation
+            target_point.easing = source_point.easing
+            target_point.amplitude = source_point.amplitude
+            target_point.back = source_point.back
+            target_point.period = source_point.period
+            target_point.handle_left_type = source_point.handle_left_type
+            target_point.handle_right_type = source_point.handle_right_type
+            target_point.handle_left = source_point.handle_left
+            target_point.handle_right = source_point.handle_right
+            target_point.type = source_point.type
+        target_curve.update()
+
+        if len(source_curve.modifiers):
+            raise RuntimeError(
+                f"Animation {label} contains unsupported F-curve modifiers on {source_curve.data_path}"
             )
 
     if bone_curves and matched_curves / bone_curves < 0.85:
@@ -174,23 +218,22 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
             f"Animation {label} has unmatched bone tracks: "
             f"{matched_curves}/{bone_curves}; missing={sorted(missing_names)[:12]}"
         )
-    log(
-        f"  retarget {label}: skeleton overlap={ratio:.0%}, "
-        f"bone tracks={matched_curves}/{bone_curves}"
-    )
+
     dynamic_curves = action_motion_curve_count(copied)
     if dynamic_curves == 0:
         raise RuntimeError(
-            f"Animation {label} has no changing F-curves after retargeting; "
+            f"Animation {label} has no changing F-curves after slot transfer; "
             "refusing to export a static pose as an animation"
         )
-    log(
-        f"  animation motion {label}: dynamic F-curves={dynamic_curves}/{len(curves)}, "
-        f"slots={len(getattr(copied, 'slots', []))}"
-    )
-    copied.use_fake_user = True
-    return copied
 
+    copied.use_fake_user = True
+    log(
+        f"  retarget {label}: skeleton overlap={ratio:.0%}, "
+        f"bone tracks={matched_curves}/{bone_curves}, "
+        f"dynamic F-curves={dynamic_curves}/{len(get_fcurves(copied))}, "
+        f"target slot={slot.identifier}"
+    )
+    return copied
 
 def evaluated_rig_signature(armature):
     bpy.context.view_layer.update()
