@@ -540,13 +540,16 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
   // the Armature node. Do not rotate the GLB scene a second time here.
   model.updateWorldMatrix(true, true);
-  // Fit from the actual skinned OBJ surface, not the Mixamo joint envelope.
-  // The armature's converted bind-pose height is shorter than the OBJ mesh in
-  // this FBX; fitting to bones made the body extend well below the floor.
-  const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
-  const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.001) {
-    throw new Error("Kikos originales OBJ-Mesh hat keine gültige Körperhöhe.");
+  // The FBX imports the skinned mesh and armature with different local
+  // transforms. Measuring deformed mesh vertices here can read the wrong
+  // axis and shrink the final character to a tiny sliver. The 33 Mixamo bone
+  // positions provide the stable, world-space upright height for fitting.
+  const sourceRigBounds = getKikoRigBounds(model);
+  const measuredHeight = sourceRigBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.005) {
+    throw new Error(
+      `Kikos Mixamo-Rig hat keine gültige Körperhöhe (gemessen: ${measuredHeight.toFixed(5)} m).`
+    );
   }
   const height = measuredHeight;
 
@@ -573,12 +576,12 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
-  // Align the rendered skin—not the skeleton's lowest bone—to the floor.
-  // Mixamo rigs can keep the foot bones above the actual sole vertices, which
-  // made Kiko visibly hover when we used the rig bounds here.
-  const fittedMeshBounds = getKikoSkinnedMeshBounds(model);
-  if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
-    model.position.y -= fittedMeshBounds.min.y;
+  // Use one static bind-pose rig alignment at load time. Do not recalculate
+  // foot offsets per frame: that caused oscillation and made Kiko sink.
+  model.updateWorldMatrix(true, true);
+  const fittedRigBounds = getKikoRigBounds(model);
+  if (!fittedRigBounds.isEmpty() && Number.isFinite(fittedRigBounds.min.y)) {
+    model.position.y -= fittedRigBounds.min.y;
   }
   model.visible = true;
   model.updateMatrixWorld(true);
