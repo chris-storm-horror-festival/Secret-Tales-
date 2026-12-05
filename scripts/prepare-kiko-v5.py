@@ -133,12 +133,12 @@ def import_fbx(path: Path):
 
 
 def copy_and_retarget_action(action, label: str, source_armature, target_armature):
-    """Retarget FBX curves into a NEW Action Slot owned by the final armature.
+    """Bake a Mixamo FBX action onto the final OBJ/Idle armature.
 
-    Do not call action.copy() here. An imported FBX Action's slot remains tied
-    to the temporary imported armature; copying the Action preserves that slot.
-    Blender 4.5 can then export a perfectly named clip whose curves never bind
-    to the base rig. Rebuild the F-curves inside a fresh target-object slot.
+    Blender 4.5's imported FBX Action Slots can retain source-object bindings
+    even when F-curves are copied or an NLA strip is assigned a new slot.
+    Evaluate the source armature and key the resulting pose on the final rig.
+    keyframe_insert creates the correct Action Slot for the target armature.
     """
     source_names = {normalized_bone_name(bone.name) for bone in source_armature.data.bones}
     target_lookup = {
@@ -156,90 +156,135 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     source_curves = get_fcurves(action)
     if not source_curves:
         raise RuntimeError(f"Animation {label} has no source F-curves")
+    source_dynamic = action_motion_curve_count(action)
+    if source_dynamic == 0:
+        raise RuntimeError(f"Animation {label} contains no changing source F-curves")
+
+    source_anim = source_armature.animation_data_create()
+    source_anim.action = action
+    source_slot = compatible_action_slot(action, source_armature)
+    if source_slot is not None and hasattr(source_anim, "action_slot"):
+        source_anim.action_slot = source_slot
+
+    start = int(round(action.frame_range[0]))
+    end = int(round(action.frame_range[1]))
+    frames = list(range(start, end + 1))
+    if len(frames) < 2:
+        raise RuntimeError(f"Animation {label} has fewer than two sample frames")
+
+    # Capture the evaluated source pose before replacing anything on the base
+    # armature. This also handles Idle.fbx where source and target are the same ID.
+    target_names = {
+        normalized_bone_name(bone.name): bone.name
+        for bone in target_armature.pose.bones
+    }
+    pose_samples = []
+    source_pose_change = 0.0
+    previous_signature = None
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
+    for frame in frames:
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        frame_pose = {}
+        signature = []
+        for source_bone in source_armature.pose.bones:
+            normalized = normalized_bone_name(source_bone.name)
+            target_name = target_lookup.get(normalized)
+            if target_name is None or normalized not in target_names:
+                continue
+            rotation_mode = source_bone.rotation_mode
+            rotation_value = (
+                tuple(source_bone.rotation_quaternion)
+                if rotation_mode == "QUATERNION"
+                else tuple(source_bone.rotation_axis_angle)
+                if rotation_mode == "AXIS_ANGLE"
+                else tuple(source_bone.rotation_euler)
+            )
+            values = {
+                "location": tuple(source_bone.location),
+                "rotation_mode": rotation_mode,
+                "rotation": rotation_value,
+                "scale": tuple(source_bone.scale),
+            }
+            frame_pose[target_name] = values
+            signature.extend(values["location"])
+            signature.extend(values["rotation"])
+            signature.extend(values["scale"])
+        if previous_signature is not None:
+            source_pose_change = max(
+                source_pose_change,
+                max((abs(a - b) for a, b in zip(signature, previous_signature)), default=0.0),
+            )
+        previous_signature = signature
+        pose_samples.append((frame, frame_pose))
+
+    scene.frame_set(previous_frame)
+    bpy.context.view_layer.update()
+    if source_pose_change <= 1e-5:
+        raise RuntimeError(
+            f"Source FBX animation {label} does not change the evaluated pose on its rig"
+        )
+
+    target_anim = target_armature.animation_data_create()
+    target_anim.action = None
+    if hasattr(target_anim, "action_slot"):
+        target_anim.action_slot = None
+    if hasattr(target_anim, "use_nla"):
+        target_anim.use_nla = False
 
     copied = bpy.data.actions.new(name=label)
-    slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
-    layer = copied.layers.new("Mixamo")
-    key_strip = layer.strips.new(type="KEYFRAME")
-    channelbag = key_strip.channelbag(slot, ensure=True)
+    target_anim.action = copied
+    target_slot = compatible_action_slot(copied, target_armature)
+    if target_slot is not None and hasattr(target_anim, "action_slot"):
+        target_anim.action_slot = target_slot
 
-    bone_curves = 0
-    matched_curves = 0
-    missing_names = set()
-    for source_curve in source_curves:
-        target_path = source_curve.data_path
-        match = re.search(r'pose\.bones\["([^"]+)"\]', target_path)
-        if match:
-            bone_curves += 1
-            source_name = match.group(1)
-            target_name = target_lookup.get(normalized_bone_name(source_name))
-            if target_name is None:
-                missing_names.add(source_name)
+    for frame, frame_pose in pose_samples:
+        scene.frame_set(frame)
+        for target_name, values in frame_pose.items():
+            target_bone = target_armature.pose.bones.get(target_name)
+            if target_bone is None:
                 continue
-            matched_curves += 1
-            if target_name != source_name:
-                target_path = target_path.replace(
-                    f'pose.bones["{source_name}"]',
-                    f'pose.bones["{target_name}"]',
-                )
+            target_bone.rotation_mode = values["rotation_mode"]
+            target_bone.location = values["location"]
+            target_bone.scale = values["scale"]
+            if values["rotation_mode"] == "QUATERNION":
+                target_bone.rotation_quaternion = values["rotation"]
+                rotation_path = "rotation_quaternion"
+            elif values["rotation_mode"] == "AXIS_ANGLE":
+                target_bone.rotation_axis_angle = values["rotation"]
+                rotation_path = "rotation_axis_angle"
+            else:
+                target_bone.rotation_euler = values["rotation"]
+                rotation_path = "rotation_euler"
 
-        target_curve = channelbag.fcurves.new(
-            data_path=target_path,
-            index=source_curve.array_index,
-        )
-        if source_curve.group:
-            group_name = source_curve.group.name
-            target_group = next(
-                (group for group in channelbag.groups if group.name == group_name),
-                None,
-            )
-            if target_group is None:
-                target_group = channelbag.groups.new(name=group_name)
-            target_curve.group = target_group
-        target_curve.extrapolation = source_curve.extrapolation
-        target_curve.mute = source_curve.mute
-        target_curve.lock = source_curve.lock
-        source_points = source_curve.keyframe_points
-        target_curve.keyframe_points.add(len(source_points))
-        for source_point, target_point in zip(source_points, target_curve.keyframe_points):
-            target_point.co = source_point.co
-            target_point.interpolation = source_point.interpolation
-            target_point.easing = source_point.easing
-            target_point.amplitude = source_point.amplitude
-            target_point.back = source_point.back
-            target_point.period = source_point.period
-            target_point.handle_left_type = source_point.handle_left_type
-            target_point.handle_right_type = source_point.handle_right_type
-            target_point.handle_left = source_point.handle_left
-            target_point.handle_right = source_point.handle_right
-            target_point.type = source_point.type
-        target_curve.update()
+            target_bone.keyframe_insert(data_path="location", frame=frame, group=target_name)
+            target_bone.keyframe_insert(data_path=rotation_path, frame=frame, group=target_name)
+            target_bone.keyframe_insert(data_path="scale", frame=frame, group=target_name)
 
-        if len(source_curve.modifiers):
-            raise RuntimeError(
-                f"Animation {label} contains unsupported F-curve modifiers on {source_curve.data_path}"
-            )
+    copied = target_anim.action
+    if copied is None:
+        raise RuntimeError(f"Blender failed to create a baked Action for {label}")
+    copied.name = label
+    target_slot = getattr(target_anim, "action_slot", None)
+    if target_slot is None:
+        raise RuntimeError(f"Baked Action {label} has no slot bound to the target armature")
 
-    if bone_curves and matched_curves / bone_curves < 0.85:
-        raise RuntimeError(
-            f"Animation {label} has unmatched bone tracks: "
-            f"{matched_curves}/{bone_curves}; missing={sorted(missing_names)[:12]}"
-        )
+    for curve in get_fcurves(copied):
+        for point in curve.keyframe_points:
+            point.interpolation = "LINEAR"
+        curve.update()
 
     dynamic_curves = action_motion_curve_count(copied)
     if dynamic_curves == 0:
-        raise RuntimeError(
-            f"Animation {label} has no changing F-curves after slot transfer; "
-            "refusing to export a static pose as an animation"
-        )
-
+        raise RuntimeError(f"Baked Action {label} contains no changing F-curves")
     copied.use_fake_user = True
     log(
-        f"  retarget {label}: skeleton overlap={ratio:.0%}, "
-        f"bone tracks={matched_curves}/{bone_curves}, "
-        f"dynamic F-curves={dynamic_curves}/{len(get_fcurves(copied))}, "
-        f"target slot={slot.identifier}"
+        f"  baked retarget {label}: skeleton overlap={ratio:.0%}, "
+        f"source dynamic curves={source_dynamic}, target dynamic curves={dynamic_curves}, "
+        f"frames={len(frames)}, target slot={target_slot.identifier}"
     )
+    verify_action_evaluates_on_rig(copied, target_slot, target_armature, label)
     return copied
 
 def evaluated_rig_signature(armature):
