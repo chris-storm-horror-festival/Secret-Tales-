@@ -183,12 +183,19 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
                     f'pose.bones["{target_name}"]',
                 )
 
-        group_name = source_curve.group.name if source_curve.group else None
         target_curve = channelbag.fcurves.new(
             data_path=target_path,
             index=source_curve.array_index,
-            group_name=group_name,
         )
+        if source_curve.group:
+            group_name = source_curve.group.name
+            target_group = next(
+                (group for group in channelbag.groups if group.name == group_name),
+                None,
+            )
+            if target_group is None:
+                target_group = channelbag.groups.new(name=group_name)
+            target_curve.group = target_group
         target_curve.extrapolation = source_curve.extrapolation
         target_curve.mute = source_curve.mute
         target_curve.lock = source_curve.lock
