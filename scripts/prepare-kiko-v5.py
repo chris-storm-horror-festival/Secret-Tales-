@@ -52,6 +52,29 @@ def get_fcurves(action):
         return []
 
 
+def action_motion_curve_count(action) -> int:
+    dynamic = 0
+    for curve in get_fcurves(action):
+        values = [point.co.y for point in curve.keyframe_points]
+        if len(values) > 1 and max(values) - min(values) > 1e-5:
+            dynamic += 1
+    return dynamic
+
+
+def compatible_action_slot(action, armature):
+    slots = list(getattr(action, "slots", []))
+    if not slots:
+        return None
+    # Blender 4.4+ Actions are slotted. A copied FBX Action can retain a slot
+    # linked to its temporary source armature; explicitly choose a compatible
+    # Object slot for the final base armature.
+    candidates = [
+        slot for slot in slots
+        if getattr(slot, "target_id_type", "OBJECT") in {"OBJECT", "UNSPECIFIED"}
+    ]
+    return candidates[0] if candidates else slots[0]
+
+
 def import_fbx(path: Path):
     if not path.is_file():
         raise RuntimeError(f"FBX file missing: {path}")
@@ -153,6 +176,16 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     log(
         f"  retarget {label}: skeleton overlap={ratio:.0%}, "
         f"bone tracks={matched_curves}/{bone_curves}"
+    )
+    dynamic_curves = action_motion_curve_count(copied)
+    if dynamic_curves == 0:
+        raise RuntimeError(
+            f"Animation {label} has no changing F-curves after retargeting; "
+            "refusing to export a static pose as an animation"
+        )
+    log(
+        f"  animation motion {label}: dynamic F-curves={dynamic_curves}/{len(curves)}, "
+        f"slots={len(getattr(copied, 'slots', []))}"
     )
     copied.use_fake_user = True
     return copied
@@ -561,6 +594,8 @@ def main():
 
     animation_data = base_armature.animation_data_create()
     animation_data.action = None
+    if hasattr(animation_data, "use_nla"):
+        animation_data.use_nla = True
     for track in list(animation_data.nla_tracks):
         animation_data.nla_tracks.remove(track)
 
@@ -576,9 +611,22 @@ def main():
         track.name = label
         strip = track.strips.new(label, start, action)
         strip.action = action
+        slot = compatible_action_slot(action, base_armature)
+        if slot is not None and hasattr(strip, "action_slot"):
+            strip.action_slot = slot
         strip.blend_type = "REPLACE"
         strip.extrapolation = "NOTHING"
-        log(f"NLA clip ready: {label} ({action.frame_range[1] - action.frame_range[0]:.1f} frames)")
+        strip.blend_in = 0.0
+        strip.blend_out = 0.0
+        strip.repeat = 1.0
+        strip.scale = 1.0
+        strip.influence = 1.0
+        strip.mute = False
+        track.mute = False
+        log(
+            f"NLA clip ready: {label} ({action.frame_range[1] - action.frame_range[0]:.1f} frames), "
+            f"slot={getattr(slot, 'identifier', None)}"
+        )
 
     bpy.ops.object.select_all(action="DESELECT")
     for obj in base_objects:
@@ -602,7 +650,7 @@ def main():
         "export_format": "GLB",
         "use_selection": True,
         "export_animations": True,
-        "export_animation_mode": "ACTIONS",
+        "export_animation_mode": "NLA_TRACKS",
         "export_force_sampling": True,
         "export_skins": True,
         "export_materials": "EXPORT",
