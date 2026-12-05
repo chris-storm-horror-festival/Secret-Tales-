@@ -2913,12 +2913,10 @@ export class NightEngine {
     // In a narrow corridor the only clear camera point may be close to a wall.
     // Raise it above waist-height props, and never allow it to sit inside Kiko.
     const vert = cameraGap < 1.55 ? actorBaseY + 3.0 : normalCameraHeight;
-    const behindView = Math.abs(this.lookYaw) > 1.5;
-    // Aim at the player, not far past him: this keeps the body centred in
-    // frame when the camera shifts to a shoulder angle around indoor obstacles.
-    const lookAhead = behindView ? -0.9 : 0.55;
-    const lookX = this.player.x + Math.sin(this.bodyYaw) * lookAhead;
-    const lookZ = this.player.z + Math.cos(this.bodyYaw) * lookAhead;
+    // Always track the player's torso, not a point far in front of him.
+    // The camera solver may move to either shoulder or the front in tight areas.
+    const lookX = this.player.x;
+    const lookZ = this.player.z;
     if (!this.camSettled) {
       this.camAt.set(aimed.x, vert, aimed.z);
       this.camLook.set(lookX, targetHeight, lookZ);
