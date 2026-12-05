@@ -235,9 +235,10 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
 
     copied = bpy.data.actions.new(name=label)
     target_anim.action = copied
-    target_slot = compatible_action_slot(copied, target_armature)
-    if target_slot is not None and hasattr(target_anim, "action_slot"):
-        target_anim.action_slot = target_slot
+    # Bind an explicit Object slot to the final armature before inserting keys.
+    # This avoids Blender 4.5 creating a detached "Legacy Slot" on first insert.
+    target_slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
+    target_anim.action_slot = target_slot
 
     for frame, frame_pose in pose_samples:
         scene.frame_set(frame)
