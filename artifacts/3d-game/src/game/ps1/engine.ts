@@ -2901,7 +2901,6 @@ export class NightEngine {
     const side = this.bodyYaw + this.lookYaw;
     const horiz = 3.4 * Math.cos(this.pitch);
     const actorBaseY = this.player.y + this.characterOffsetY;
-    const vert = actorBaseY + 1.55 + 1.55 * Math.sin(this.pitch);
     const targetHeight = actorBaseY + 1.3;
     const aimed = this.clipCamera(
       this.player.x,
@@ -2909,6 +2908,11 @@ export class NightEngine {
       this.player.x + Math.sin(orbit) * horiz + Math.cos(side) * 0.48,
       this.player.z + Math.cos(orbit) * horiz - Math.sin(side) * 0.48,
     );
+    const cameraGap = Math.hypot(aimed.x - this.player.x, aimed.z - this.player.z);
+    const normalCameraHeight = actorBaseY + 1.55 + 1.55 * Math.sin(this.pitch);
+    // In a narrow corridor the only clear camera point may be close to a wall.
+    // Raise it above waist-height props, and never allow it to sit inside Kiko.
+    const vert = cameraGap < 1.55 ? actorBaseY + 3.0 : normalCameraHeight;
     const behindView = Math.abs(this.lookYaw) > 1.5;
     // Aim at the player, not far past him: this keeps the body centred in
     // frame when the camera shifts to a shoulder angle around indoor obstacles.
@@ -2952,7 +2956,7 @@ export class NightEngine {
     // Keep the camera outside the player's body. In narrow streets or indoors,
     // a straight rear boom may hit a wall; choose the clearest shoulder angle
     // instead of collapsing the camera to 20 cm behind Kiko (first-person view).
-    const offsets = [0, 0.42, -0.42, 0.84, -0.84, 1.26, -1.26, 1.68, -1.68, 2.1, -2.1];
+    const offsets = [0, 0.65, -0.65, 1.3, -1.3, 1.95, -1.95, 2.6, -2.6, Math.PI];
     const minimumBodyClearance = 1.55;
     let best = { x: cx, z: cz };
     let bestScore = -Infinity;
@@ -2998,17 +3002,9 @@ export class NightEngine {
       }
     }
 
-    // Final safety: a close camera is what makes the third-person model vanish
-    // by putting the near plane inside the character. Keep a shoulder offset
-    // even when every rear angle is crowded; the vertical camera boom can see
-    // over lower props while the character remains in frame.
-    if (bestDistance < minimumBodyClearance) {
-      const sideAngle = baseAngle + (best.x - px) * 0.0 + 1.1;
-      best = {
-        x: px + Math.cos(sideAngle) * minimumBodyClearance,
-        z: pz + Math.sin(sideAngle) * minimumBodyClearance,
-      };
-    }
+    // If every horizontal route is blocked, retain the least-obstructed
+    // point; updateCamera raises the boom above the nearby collision instead
+    // of placing the near plane inside the player.
     return best;
   }
 
