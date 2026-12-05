@@ -576,10 +576,35 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
-  // Use one static bind-pose rig alignment at load time. Do not recalculate
-  // foot offsets per frame: that caused oscillation and made Kiko sink.
-  model.updateWorldMatrix(true, true);
-  const fittedRigBounds = getKikoRigBounds(model);
+
+  // Verify the actual world-space bone height after applying the scale.
+  // This catches a bad nested GLB scale before an invisible/tiny player is
+  // allowed into the scene.
+  let fittedRigBounds = getKikoRigBounds(model);
+  let fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 0.5) {
+    throw new Error(
+      `Kikos skalierte Mixamo-Figur ist zu klein (Rig-Höhe: ${fittedRigHeight.toFixed(3)} m).`
+    );
+  }
+  if (Math.abs(fittedRigHeight - fittedHeight) > 0.02) {
+    model.scale.multiplyScalar(fittedHeight / fittedRigHeight);
+    model.updateWorldMatrix(true, true);
+    fittedRigBounds = getKikoRigBounds(model);
+    fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
+  }
+  if (!Number.isFinite(fittedRigHeight) || Math.abs(fittedRigHeight - fittedHeight) > 0.05) {
+    throw new Error(
+      `Kikos endgültige Körperhöhe stimmt nicht (erwartet: ${fittedHeight.toFixed(2)} m, gemessen: ${fittedRigHeight.toFixed(2)} m).`
+    );
+  }
+  console.info("[KIKO] Final fitted rig height", {
+    sourceHeight: Number(height.toFixed(5)),
+    modelScale: Number(model.scale.x.toFixed(3)),
+    finalHeight: Number(fittedRigHeight.toFixed(3)),
+  });
+
+  // One static bind-pose alignment at load time; no per-frame foot offset.
   if (!fittedRigBounds.isEmpty() && Number.isFinite(fittedRigBounds.min.y)) {
     model.position.y -= fittedRigBounds.min.y;
   }
