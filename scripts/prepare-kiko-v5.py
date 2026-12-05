@@ -9,6 +9,7 @@ from pathlib import Path
 
 import bpy
 from mathutils import Vector
+from mathutils.kdtree import KDTree
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Kiko v.5 New"
