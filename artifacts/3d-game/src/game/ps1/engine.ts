@@ -1496,7 +1496,7 @@ export class NightEngine {
         .normalize();
       const delta = hit.point.y - currentY;
       if (normal.y < MIN_GROUND_NORMAL_Y || delta > MAX_STEP_UP || delta < -(MAX_STEP_DOWN + groundTolerance)) continue;
-      return hit.point.y + 0.055;
+      return hit.point.y;
     }
 
     const hits = this.groundRaycaster.intersectObjects(this.walkables, false);
@@ -2904,9 +2904,11 @@ export class NightEngine {
     }
     const orbit = this.bodyYaw + Math.PI + this.lookYaw;
     const side = this.bodyYaw + this.lookYaw;
-    const horiz = 3.4 * Math.cos(this.pitch);
+    // Give the full 2.2 m Kiko model room in the 4:3 mobile viewport.
+    // The old 3.4 m boom cropped the head on iPhone landscape/embedded Safari.
+    const horiz = 4.2 * Math.cos(this.pitch);
     const actorBaseY = this.player.y + this.characterOffsetY;
-    const targetHeight = actorBaseY + 1.3;
+    const targetHeight = actorBaseY + 1.62;
     const aimed = this.clipCamera(
       this.player.x,
       this.player.z,
@@ -2914,7 +2916,7 @@ export class NightEngine {
       this.player.z + Math.cos(orbit) * horiz - Math.sin(side) * 0.48,
     );
     const cameraGap = Math.hypot(aimed.x - this.player.x, aimed.z - this.player.z);
-    const normalCameraHeight = actorBaseY + 1.55 + 1.55 * Math.sin(this.pitch);
+    const normalCameraHeight = actorBaseY + 2.25 + 1.55 * Math.sin(this.pitch);
     // In a narrow corridor the only clear camera point may be close to a wall.
     // Raise it above waist-height props, and never allow it to sit inside Kiko.
     const vert = cameraGap < 1.55 ? actorBaseY + 3.0 : normalCameraHeight;
