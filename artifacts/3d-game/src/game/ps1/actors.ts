@@ -649,6 +649,45 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   return bounds;
 }
 
+function rebindKikoSkinToFittedModel(model: THREE.Object3D) {
+  // installKikoCharacter changes the GLTF scene's outer scale and translates
+  // it to the player pivot after GLTFLoader has created the original bind
+  // matrices. Those matrices must be recalculated at the final world transform;
+  // otherwise the new ancestor scale is applied a second time by skinning and
+  // the rendered body can be thrown far outside the camera frustum.
+  model.updateWorldMatrix(true, true);
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.skeleton) return;
+    mesh.bind(mesh.skeleton);
+    mesh.skeleton.update();
+  });
+  model.updateWorldMatrix(true, true);
+}
+
+function getKikoDeformedMeshBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
+    const position = mesh.geometry.getAttribute("position");
+    if (!position) return;
+    mesh.updateMatrixWorld(true);
+    for (let index = 0; index < position.count; index += 1) {
+      // Unlike the rest-space fit above, this measures the vertices exactly
+      // as the SkinnedMesh shader will deform them in the current pose.
+      mesh.getVertexPosition(index, point);
+      point.applyMatrix4(mesh.matrixWorld);
+      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        bounds.expandByPoint(point);
+      }
+    }
+  });
+  return bounds;
+}
+
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2, textureOverride?: THREE.Texture) {
   // First verify the actual Hips-to-Head direction. GLTFLoader normally gives
   // us a Y-up scene; this only repairs a clearly tilted imported rig.
@@ -789,11 +828,44 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       `Kiko konnte nicht sauber auf den Boden ausgerichtet werden (Fußhöhe: ${alignedBounds.min.y.toFixed(3)} m).`
     );
   }
+
+  // Rebuild skin bind matrices only after the root scale and player/floor
+  // translations are final. Then measure actual skinned vertices, not just
+  // the un-deformed OBJ buffer that was used for initial fitting.
+  rebindKikoSkinToFittedModel(model);
+  let renderedBounds = getKikoDeformedMeshBounds(model);
+  let renderedHeight = renderedBounds.getSize(new THREE.Vector3()).y;
+  if (
+    renderedBounds.isEmpty() ||
+    !Number.isFinite(renderedHeight) ||
+    renderedHeight < 1.0 ||
+    renderedHeight > fittedHeight * 1.5
+  ) {
+    throw new Error(
+      `Kikos tatsächlich deformiertes Mesh ist außerhalb der sichtbaren Größe (Höhe: ${renderedHeight.toFixed(3)} m).`
+    );
+  }
+  if (Math.abs(renderedBounds.min.y) > 0.025) {
+    translateKikoModelInWorld(model, new THREE.Vector3(0, -renderedBounds.min.y, 0));
+    rebindKikoSkinToFittedModel(model);
+    renderedBounds = getKikoDeformedMeshBounds(model);
+    renderedHeight = renderedBounds.getSize(new THREE.Vector3()).y;
+  }
+  if (renderedBounds.isEmpty() || Math.abs(renderedBounds.min.y) > 0.025 || renderedHeight < 1.0) {
+    throw new Error(
+      `Kikos skinnte Figur ist nach dem Rebinding nicht sichtbar ausgerichtet (Höhe: ${renderedHeight.toFixed(3)} m, Fußhöhe: ${renderedBounds.min.y.toFixed(3)} m).`
+    );
+  }
+  console.info("[KIKO] Rebound visible skin and measured rendered geometry", {
+    renderedHeight: Number(renderedHeight.toFixed(3)),
+    floorY: Number(renderedBounds.min.y.toFixed(4)),
+    bindMatricesRecalculated: true,
+  });
   console.info("[KIKO] Gameplay pivot and floor alignment", {
     pivotMethod,
     originalPivot: [Number(pivot.x.toFixed(3)), Number(pivot.y.toFixed(3)), Number(pivot.z.toFixed(3))],
     floorOffset: Number(floorY.toFixed(3)),
-    finalFootHeight: Number(alignedBounds.min.y.toFixed(4)),
+    finalFootHeight: Number(renderedBounds.min.y.toFixed(4)),
   });
 
   model.visible = true;
