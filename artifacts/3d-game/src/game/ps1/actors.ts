@@ -238,30 +238,73 @@ const MAJOR = [
 ];
 
 function hipTrack(clip: THREE.AnimationClip) {
-  return clip.tracks.find((item) => item.name.includes("Hips.position"));
+  return clip.tracks.find((item) => /(?:^|[.:_])Hips\\.position$/i.test(item.name));
 }
 
-function lockHips(clip: THREE.AnimationClip) {
+type HipAxis = 0 | 1 | 2;
+
+function getKikoHipUpAxis(model: THREE.Object3D): HipAxis {
+  model.updateWorldMatrix(true, true);
+  let rootBone: THREE.Bone | undefined;
+  model.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (bone.isBone && !(bone.parent as THREE.Bone | null)?.isBone && !rootBone) {
+      rootBone = bone;
+    }
+  });
+  const rigRoot = rootBone?.parent ?? model;
+  rigRoot.updateWorldMatrix(true, false);
+
+  // The Kiko GLB has a Z-up armature converted to glTF by a 90° X rotation.
+  // Detect the real local up-axis rather than assuming Mixamo Y-up.
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const axes = [
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+  ];
+  let bestAxis: HipAxis = 1;
+  let bestAlignment = -1;
+  for (let index = 0; index < axes.length; index += 1) {
+    const axis = axes[index].transformDirection(rigRoot.matrixWorld);
+    const alignment = Math.abs(axis.dot(worldUp));
+    if (alignment > bestAlignment) {
+      bestAlignment = alignment;
+      bestAxis = index as HipAxis;
+    }
+  }
+  return bestAxis;
+}
+
+function lockHips(clip: THREE.AnimationClip, verticalAxis: HipAxis) {
   const track = hipTrack(clip);
   if (!track) return;
   const values = track.values;
-  const x = values[0];
-  const z = values[2];
+  const horizontalAxes = [0, 1, 2].filter((axis) => axis !== verticalAxis);
+  const fixed = horizontalAxes.map((axis) => values[axis]);
   for (let i = 0; i < values.length; i += 3) {
-    values[i] = x;
-    values[i + 2] = z;
+    values[i + horizontalAxes[0]] = fixed[0];
+    values[i + horizontalAxes[1]] = fixed[1];
   }
 }
 
-function groundHurt(clip: THREE.AnimationClip) {
+function groundHurt(
+  clip: THREE.AnimationClip,
+  verticalAxis: HipAxis,
+  walkClip?: THREE.AnimationClip,
+) {
   const track = hipTrack(clip);
   if (!track) return;
-  const walk = clipPack?.clips.walk ? hipTrack(clipPack.clips.walk) : null;
-  let y = walk ? walk.values[1] : track.values[1];
+  const walk = walkClip ? hipTrack(walkClip) : null;
+  let height = walk ? walk.values[verticalAxis] : track.values[verticalAxis];
   if (!walk) {
-    for (let i = 1; i < track.values.length; i += 3) y = Math.min(y, track.values[i]);
+    for (let i = verticalAxis; i < track.values.length; i += 3) {
+      height = Math.min(height, track.values[i]);
+    }
   }
-  for (let i = 1; i < track.values.length; i += 3) track.values[i] = y;
+  for (let i = verticalAxis; i < track.values.length; i += 3) {
+    track.values[i] = height;
+  }
 }
 
 function fitMixamo(source: THREE.BufferGeometry, rig: THREE.Object3D) {
@@ -605,14 +648,21 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   }
   const height = measuredHeight;
 
+  const hipUpAxis = getKikoHipUpAxis(model);
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
     const key = kikoActionKey(clip.name);
     if (!key) continue;
-    // The game moves the character root itself; keep Mixamo Hips X/Z in-place.
-    lockHips(clip);
+    // Root motion is driven by the game controller. Lock both horizontal Hips
+    // axes in this GLB's actual armature basis and preserve vertical bob.
+    if (key === "hurt") groundHurt(clip, hipUpAxis, mapped.get("walk"));
+    lockHips(clip, hipUpAxis);
     if (!mapped.has(key)) mapped.set(key, clip);
   }
+  console.info("[KIKO] Hips root-motion axes", {
+    localUpAxis: ["X", "Y", "Z"][hipUpAxis],
+    lockedHorizontalAxes: [0, 1, 2].filter((axis) => axis !== hipUpAxis).map((axis) => ["X", "Y", "Z"][axis]),
+  });
 
   const idle = mapped.get("idle");
   const walk = mapped.get("walk") ?? mapped.get("walkAlt");
