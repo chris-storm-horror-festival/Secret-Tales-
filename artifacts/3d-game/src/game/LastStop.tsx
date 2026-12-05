@@ -1434,6 +1434,7 @@ const GAIT_LABEL = {
   back: "ZURÜCK",
   run: "SPRINT",
   shove: "SCHUBSEN",
+  die: "STERBEN",
 } as const;
 
 function lifeColor(life: number) {
