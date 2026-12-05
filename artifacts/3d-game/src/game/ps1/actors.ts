@@ -276,7 +276,7 @@ function getKikoHipUpAxis(model: THREE.Object3D): HipAxis {
   return bestAxis;
 }
 
-function lockHips(clip: THREE.AnimationClip, verticalAxis: HipAxis) {
+function lockHips(clip: THREE.AnimationClip, verticalAxis: HipAxis = 1) {
   const track = hipTrack(clip);
   if (!track) return;
   const values = track.values;
@@ -290,7 +290,7 @@ function lockHips(clip: THREE.AnimationClip, verticalAxis: HipAxis) {
 
 function groundHurt(
   clip: THREE.AnimationClip,
-  verticalAxis: HipAxis,
+  verticalAxis: HipAxis = 1,
   walkClip?: THREE.AnimationClip,
 ) {
   const track = hipTrack(clip);
