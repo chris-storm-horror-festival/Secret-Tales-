@@ -675,9 +675,24 @@ function makeKiko(): Actor {
     }
   }
 
+  // All non-death locomotion clips loop; specifically keep the injured phone
+  // idle playing continuously while the call dialogue is open.
+  for (const [name, action] of Object.entries(actions)) {
+    if (name === "die") continue;
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.clampWhenFinished = false;
+  }
   const initialAction = actions.idle ?? actions.walk ?? actions.run;
   initialAction?.reset().play();
   mixer.update(0);
+
+  // The idle pose can lift the feet slightly away from the rest-pose bounds.
+  // Re-align the cloned, actually animated skin so both soles touch world Y=0.
+  const idleBounds = getKikoSkinnedMeshBounds(body);
+  if (!idleBounds.isEmpty() && Number.isFinite(idleBounds.min.y)) {
+    body.position.y -= idleBounds.min.y;
+    body.updateWorldMatrix(true, true);
+  }
   const empty = () => new THREE.Group();
   return {
     root,
