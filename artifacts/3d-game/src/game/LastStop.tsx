@@ -736,14 +736,10 @@ export function LastStop() {
   }, []);
 
   useEffect(() => {
-    // Start/preload the menu soundtrack during the white intro card so it is
-    // already running when the title menu fades in. Browser autoplay rules may
-    // still require the first pointer/key/gamepad gesture to unlock audio.
+    // Keep audio unlocked during the intro, but do not start menu music
+    // while the PSX/NEXA boot ident and title intro are still playing.
     if (gate === "intro") {
-      void startMusic();
       const unlockOnIntroGesture = () => {
-        // unlockAudio resumes the context and requests the already-preloaded
-        // soundtrack. Do not start a second concurrent track load here.
         unlockAudio();
       };
       window.addEventListener("pointerdown", unlockOnIntroGesture, { once: true });
@@ -754,8 +750,15 @@ export function LastStop() {
       };
     }
     if (gate !== "menu") return;
-    unlockAudio();
-    return;
+    // The title menu is now visible. Resume the audio context first, then
+    // begin the looping/random menu soundtrack at this exact transition.
+    let active = true;
+    void unlockAudio().then(() => {
+      if (active) void startMusic();
+    });
+    return () => {
+      active = false;
+    };
   }, [gate]);
 
   useEffect(() => {
