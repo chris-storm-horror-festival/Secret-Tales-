@@ -460,7 +460,7 @@
 
 /* PSX 1 → NEXA startup cards: slow right-to-left wipe, before the game intro. */
 .brand-boot-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 200;
   overflow: hidden;
@@ -478,9 +478,9 @@
 .brand-boot-nexa { background: #fff; }
 .brand-boot-logo {
   display: block;
-  max-width: 90vw;
-  max-height: 82svh;
-  width: min(88vw, 1100px);
+  max-width: 90%;
+  max-height: 82%;
+  width: min(88%, 1100px);
   height: auto;
   object-fit: contain;
   opacity: 0;
@@ -489,10 +489,10 @@
   filter: blur(6px);
   will-change: clip-path, opacity, transform, filter;
 }
-.brand-boot-logo-psx { max-height: 76svh; }
+.brand-boot-logo-psx { max-height: 76%; }
 .brand-boot-logo-nexa {
-  width: min(66vw, 720px);
-  max-height: 82svh;
+  width: min(66%, 720px);
+  max-height: 82%;
 }
 .brand-boot-enter .brand-boot-logo {
   animation: secret-brand-wipe-in 2.85s cubic-bezier(.16,.72,.22,1) .12s both;
@@ -530,8 +530,8 @@
   }
 }
 @media (max-width: 650px) {
-  .brand-boot-logo-psx { width: 94vw; max-height: 72svh; }
-  .brand-boot-logo-nexa { width: 86vw; max-height: 78svh; }
+  .brand-boot-logo-psx { width: 94%; max-height: 72%; }
+  .brand-boot-logo-nexa { width: 86%; max-height: 78%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .brand-boot-enter .brand-boot-logo,
