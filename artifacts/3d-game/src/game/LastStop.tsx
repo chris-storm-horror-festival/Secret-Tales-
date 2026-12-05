@@ -492,6 +492,108 @@ function PauseMenu({
   );
 }
 
+
+function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
+  const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-enter" | "nexa-exit">("psx-enter");
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  useEffect(() => {
+    let alive = true;
+    let activeStage: "psx-enter" | "psx-exit" | "nexa-enter" | "nexa-exit" = "psx-enter";
+    let soundStarted = false;
+    let soundAttempting = false;
+    const sound = new Audio(gameAsset("/images/psx1-boot-ident.wav"));
+    sound.preload = "auto";
+    sound.volume = 0.82;
+
+    const playBootSound = () => {
+      if (!alive || activeStage !== "psx-enter" || soundStarted || soundAttempting) return;
+      soundAttempting = true;
+      sound.currentTime = 0;
+      const attempt = sound.play();
+      if (attempt) {
+        attempt.then(() => {
+          soundStarted = true;
+          soundAttempting = false;
+        }).catch(() => {
+          // Autoplay may be blocked until the first user gesture.
+          soundAttempting = false;
+        });
+      } else {
+        soundStarted = true;
+        soundAttempting = false;
+      }
+    };
+
+    const unlockDuringBoot = () => playBootSound();
+    window.addEventListener("pointerdown", unlockDuringBoot);
+    window.addEventListener("keydown", unlockDuringBoot);
+
+    const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+    const run = async () => {
+      window.setTimeout(playBootSound, 320);
+
+      // PSX 1: slow right-to-left reveal, short hold, right-to-left wipe-out.
+      await wait(3550);
+      if (!alive) return;
+      activeStage = "psx-exit";
+      setStage("psx-exit");
+      await wait(1900);
+      if (!alive) return;
+
+      // NEXA: the same calm wipe treatment on its white screen.
+      activeStage = "nexa-enter";
+      setStage("nexa-enter");
+      await wait(3550);
+      if (!alive) return;
+      activeStage = "nexa-exit";
+      setStage("nexa-exit");
+      await wait(1900);
+      if (!alive) return;
+
+      sound.pause();
+      onCompleteRef.current();
+    };
+
+    void run();
+    return () => {
+      alive = false;
+      sound.pause();
+      window.removeEventListener("pointerdown", unlockDuringBoot);
+      window.removeEventListener("keydown", unlockDuringBoot);
+    };
+  }, []);
+
+  const psxVisible = stage === "psx-enter" || stage === "psx-exit";
+  return (
+    <div className="brand-boot-overlay" aria-label="Secret Tales – PSX 1 und NEXA">
+      {psxVisible ? (
+        <div className={`brand-boot-stage brand-boot-psx ${stage === "psx-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
+          <img
+            src={gameAsset("/images/psx1-play-system-1.webp")}
+            alt="PSX 1 – Play System 1"
+            className="brand-boot-logo brand-boot-logo-psx"
+            draggable={false}
+          />
+        </div>
+      ) : (
+        <div className={`brand-boot-stage brand-boot-nexa ${stage === "nexa-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
+          <img
+            src={gameAsset("/images/nexa-nostalgic-entertainment.webp")}
+            alt="NEXA Nostalgic Entertainment"
+            className="brand-boot-logo brand-boot-logo-nexa"
+            draggable={false}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BootScreen({
   gate,
   progress,
@@ -500,7 +602,7 @@ function BootScreen({
   onIntroEnd,
   onPress,
 }: {
-  gate: "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
+  gate: "brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
   progress: number;
   label: string;
   error: string | null;
@@ -574,7 +676,7 @@ function BootScreen({
     };
   }, [gate, onPress]);
 
-  if (gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
+  if (gate === "brand" || gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
 
   return (
     <div className={`absolute inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
@@ -629,7 +731,7 @@ export function LastStop() {
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("intro");
+  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("brand");
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
@@ -1156,6 +1258,7 @@ export function LastStop() {
   return (
     <main className="relative flex h-svh w-full items-center justify-center overflow-hidden bg-black text-paper">
       <div className="game-stage relative overflow-hidden bg-asphalt">
+      {gate === "brand" ? <BrandBootSequence onComplete={() => setGate("intro")} /> : null}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]"
