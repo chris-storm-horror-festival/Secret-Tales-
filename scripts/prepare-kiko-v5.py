@@ -486,24 +486,26 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
-    # FBX and OBJ importers apply different object-level unit transforms.
-    # Align their local rest-pose bounds explicitly instead of multiplying
-    # OBJ coordinates by the FBX object's inverse world scale.
+    # The source FBX skin mesh is stored at 0.01 object scale, while the
+    # Mixamo bones and the original Meshy OBJ are in metre-like rig space.
+    # Matching OBJ to the tiny FBX mesh bounds shrinks the visible body 100x.
+    # Use the actual rest-bone envelope in the skin object's local space.
+    bpy.context.view_layer.update()
+    armature_to_skin = skinned_mesh.matrix_world.inverted_safe() @ armature.matrix_world
+    rig_min = Vector((float("inf"),) * 3)
+    rig_max = Vector((float("-inf"),) * 3)
+    for bone in armature.data.bones:
+        for endpoint in (bone.head_local, bone.tail_local):
+            point = armature_to_skin @ endpoint
+            rig_min.x = min(rig_min.x, point.x)
+            rig_min.y = min(rig_min.y, point.y)
+            rig_min.z = min(rig_min.z, point.z)
+            rig_max.x = max(rig_max.x, point.x)
+            rig_max.y = max(rig_max.y, point.y)
+            rig_max.z = max(rig_max.z, point.z)
+
     new_data = obj_mesh.data.copy()
     new_data.name = "Kiko Original OBJ Geometry"
-    nearest_tree = KDTree(len(source_mesh.vertices))
-    source_min = Vector((float("inf"),) * 3)
-    source_max = Vector((float("-inf"),) * 3)
-    for vertex in source_mesh.vertices:
-        source_min.x = min(source_min.x, vertex.co.x)
-        source_min.y = min(source_min.y, vertex.co.y)
-        source_min.z = min(source_min.z, vertex.co.z)
-        source_max.x = max(source_max.x, vertex.co.x)
-        source_max.y = max(source_max.y, vertex.co.y)
-        source_max.z = max(source_max.z, vertex.co.z)
-        nearest_tree.insert(vertex.co, vertex.index)
-    nearest_tree.balance()
-
     obj_min = Vector((float("inf"),) * 3)
     obj_max = Vector((float("-inf"),) * 3)
     for vertex in new_data.vertices:
@@ -514,45 +516,53 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
         obj_max.y = max(obj_max.y, vertex.co.y)
         obj_max.z = max(obj_max.z, vertex.co.z)
 
-    source_size = source_max - source_min
+    rig_size = rig_max - rig_min
     obj_size = obj_max - obj_min
-    if min(source_size) <= 1e-8 or min(obj_size) <= 1e-8:
-        raise RuntimeError("Kiko OBJ or FBX mesh has a zero-sized axis")
-    source_center = (source_min + source_max) * 0.5
+    if min(rig_size) <= 1e-8 or min(obj_size) <= 1e-8:
+        raise RuntimeError("Kiko OBJ or Mixamo rig has a zero-sized axis")
+    rig_center = (rig_min + rig_max) * 0.5
     obj_center = (obj_min + obj_max) * 0.5
     axis_scale = Vector((
-        source_size.x / obj_size.x,
-        source_size.y / obj_size.y,
-        source_size.z / obj_size.z,
+        rig_size.x / obj_size.x,
+        rig_size.y / obj_size.y,
+        rig_size.z / obj_size.z,
     ))
     log(
-        "OBJ/FBX local bounds alignment: "
+        "Original OBJ aligned to Mixamo bone envelope (not tiny FBX mesh bounds): "
         f"obj_size={[round(v, 5) for v in obj_size]}, "
-        f"fbx_size={[round(v, 5) for v in source_size]}, "
+        f"rig_size={[round(v, 5) for v in rig_size]}, "
         f"axis_scale={[round(v, 5) for v in axis_scale]}"
     )
+    if min(axis_scale) < 0.25 or max(axis_scale) > 4.0:
+        raise RuntimeError(
+            "OBJ-to-rig scale is implausible; refusing to export an invisible Kiko: "
+            f"{[round(v, 5) for v in axis_scale]}"
+        )
 
-    source_diagonal = source_size.length
-    max_allowed_distance = max(source_diagonal * 0.08, 0.0001)
-    weight_sources = []
-    distances = []
+    # The OBJ and Idle.fbx were exported from the same Meshy retopology.
+    # Use the exact vertex-index correspondence when topology matches. This
+    # preserves skin weights without using the tiny 0.01-scale FBX vertices.
+    topology_matches = (
+        len(source_mesh.vertices) == len(new_data.vertices)
+        and len(source_mesh.polygons) == len(new_data.polygons)
+        and all(
+            tuple(source_poly.vertices) == tuple(obj_poly.vertices)
+            for source_poly, obj_poly in zip(source_mesh.polygons, new_data.polygons)
+        )
+    )
+    if not topology_matches:
+        raise RuntimeError(
+            "Original OBJ and Idle.fbx skin topology differ; refusing unsafe weight transfer"
+        )
+
+    weight_sources = list(range(len(new_data.vertices)))
+    distances = [0.0] * len(new_data.vertices)
     for vertex in new_data.vertices:
         vertex.co = Vector((
-            source_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
-            source_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
-            source_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
+            rig_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
+            rig_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
+            rig_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
         ))
-        _nearest_co, source_index, distance = nearest_tree.find(vertex.co)
-        if source_index is None:
-            raise RuntimeError(f"Could not find FBX skin weights for OBJ vertex {vertex.index}")
-        if distance > max_allowed_distance:
-            raise RuntimeError(
-                "Original OBJ does not spatially match the Idle.fbx skin mesh: "
-                f"vertex {vertex.index} nearest-weight distance={distance:.6f}, "
-                f"limit={max_allowed_distance:.6f}"
-            )
-        weight_sources.append(source_index)
-        distances.append(distance)
 
     # Replace the FBX geometry, but keep the armature object, mesh object
     # transform, parent and existing Armature modifier.
@@ -610,14 +620,6 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
 
     max_distance = max(distances) if distances else 0.0
     mean_distance = sum(distances) / max(1, len(distances))
-    topology_matches = (
-        len(source_mesh.vertices) == len(new_data.vertices)
-        and len(source_mesh.polygons) == len(new_data.polygons)
-        and all(
-            tuple(source_poly.vertices) == tuple(obj_poly.vertices)
-            for source_poly, obj_poly in zip(source_mesh.polygons, new_data.polygons)
-        )
-    )
     log(
         "Original OBJ installed on Idle.fbx skin: "
         f"vertices={len(new_data.vertices)}, polygons={len(new_data.polygons)}, "
