@@ -2910,8 +2910,11 @@ export class NightEngine {
       this.player.z + Math.cos(orbit) * horiz - Math.sin(side) * 0.48,
     );
     const behindView = Math.abs(this.lookYaw) > 1.5;
-    const lookX = this.player.x + Math.sin(this.bodyYaw) * (behindView ? -1.3 : 1.5);
-    const lookZ = this.player.z + Math.cos(this.bodyYaw) * (behindView ? -1.3 : 1.5);
+    // Aim at the player, not far past him: this keeps the body centred in
+    // frame when the camera shifts to a shoulder angle around indoor obstacles.
+    const lookAhead = behindView ? -0.9 : 0.55;
+    const lookX = this.player.x + Math.sin(this.bodyYaw) * lookAhead;
+    const lookZ = this.player.z + Math.cos(this.bodyYaw) * lookAhead;
     if (!this.camSettled) {
       this.camAt.set(aimed.x, vert, aimed.z);
       this.camLook.set(lookX, targetHeight, lookZ);
@@ -2944,29 +2947,69 @@ export class NightEngine {
     const dz = cz - pz;
     const max = Math.hypot(dx, dz);
     if (max < 0.2) return { x: cx, z: cz };
-    const ux = dx / max;
-    const uz = dz / max;
-    let limit = max;
-    for (const block of this.blocks) {
-      const minX = block.x - 0.15;
-      const maxX = block.x + block.w + 0.15;
-      const minZ = block.z - 0.15;
-      const maxZ = block.z + block.d + 0.15;
-      const invX = 1 / (Math.abs(ux) < 1e-6 ? 1e-6 * (ux < 0 ? -1 : 1) : ux);
-      const invZ = 1 / (Math.abs(uz) < 1e-6 ? 1e-6 * (uz < 0 ? -1 : 1) : uz);
-      let tmin = 0;
-      let tmax = limit;
-      const tx1 = (minX - px) * invX;
-      const tx2 = (maxX - px) * invX;
-      tmin = Math.max(tmin, Math.min(tx1, tx2));
-      tmax = Math.min(tmax, Math.max(tx1, tx2));
-      const tz1 = (minZ - pz) * invZ;
-      const tz2 = (maxZ - pz) * invZ;
-      tmin = Math.max(tmin, Math.min(tz1, tz2));
-      tmax = Math.min(tmax, Math.max(tz1, tz2));
-      if (tmax >= tmin && tmin > 0.05 && tmin < limit) limit = Math.max(0.2, tmin - 0.08);
+
+    const baseAngle = Math.atan2(dz, dx);
+    // Keep the camera outside the player's body. In narrow streets or indoors,
+    // a straight rear boom may hit a wall; choose the clearest shoulder angle
+    // instead of collapsing the camera to 20 cm behind Kiko (first-person view).
+    const offsets = [0, 0.42, -0.42, 0.84, -0.84, 1.26, -1.26, 1.68, -1.68, 2.1, -2.1];
+    const minimumBodyClearance = 1.55;
+    let best = { x: cx, z: cz };
+    let bestScore = -Infinity;
+    let bestDistance = -1;
+
+    for (const offset of offsets) {
+      const angle = baseAngle + offset;
+      const ux = Math.cos(angle);
+      const uz = Math.sin(angle);
+      let limit = max;
+
+      for (const block of this.blocks) {
+        const minX = block.x - 0.15;
+        const maxX = block.x + block.w + 0.15;
+        const minZ = block.z - 0.15;
+        const maxZ = block.z + block.d + 0.15;
+        const invX = 1 / (Math.abs(ux) < 1e-6 ? 1e-6 * (ux < 0 ? -1 : 1) : ux);
+        const invZ = 1 / (Math.abs(uz) < 1e-6 ? 1e-6 * (uz < 0 ? -1 : 1) : uz);
+        let tmin = 0;
+        let tmax = limit;
+        const tx1 = (minX - px) * invX;
+        const tx2 = (maxX - px) * invX;
+        tmin = Math.max(tmin, Math.min(tx1, tx2));
+        tmax = Math.min(tmax, Math.max(tx1, tx2));
+        const tz1 = (minZ - pz) * invZ;
+        const tz2 = (maxZ - pz) * invZ;
+        tmin = Math.max(tmin, Math.min(tz1, tz2));
+        tmax = Math.min(tmax, Math.max(tz1, tz2));
+        if (tmax >= tmin && tmin > 0.05 && tmin < limit) {
+          limit = Math.max(0, tmin - 0.14);
+        }
+      }
+
+      const distance = Math.max(0, limit);
+      // Strongly prefer a camera point beyond the character capsule; among
+      // those, prefer the longest unobstructed view and the smallest orbit shift.
+      const clearanceBonus = distance >= minimumBodyClearance ? 100 : distance * 10;
+      const score = clearanceBonus + distance - Math.abs(offset) * 0.45;
+      if (score > bestScore || (score === bestScore && distance > bestDistance)) {
+        bestScore = score;
+        bestDistance = distance;
+        best = { x: px + ux * distance, z: pz + uz * distance };
+      }
     }
-    return { x: px + ux * limit, z: pz + uz * limit };
+
+    // Final safety: a close camera is what makes the third-person model vanish
+    // by putting the near plane inside the character. Keep a shoulder offset
+    // even when every rear angle is crowded; the vertical camera boom can see
+    // over lower props while the character remains in frame.
+    if (bestDistance < minimumBodyClearance) {
+      const sideAngle = baseAngle + (best.x - px) * 0.0 + 1.1;
+      best = {
+        x: px + Math.cos(sideAngle) * minimumBodyClearance,
+        z: pz + Math.sin(sideAngle) * minimumBodyClearance,
+      };
+    }
+    return best;
   }
 
   private pollPad(dt: number) {
