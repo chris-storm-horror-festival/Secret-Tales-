@@ -494,7 +494,8 @@ function PauseMenu({
 
 
 function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
-  const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-enter" | "nexa-exit">("psx-enter");
+  const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit">("psx-enter");
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
@@ -503,25 +504,37 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
 
   useEffect(() => {
     let alive = true;
-    let activeStage: "psx-enter" | "psx-exit" | "nexa-enter" | "nexa-exit" = "psx-enter";
+    let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
     let soundStarted = false;
     let soundAttempting = false;
     const sound = new Audio(gameAsset("/images/psx1-boot-ident.wav"));
     sound.preload = "auto";
     sound.volume = 0.82;
+    sound.load();
 
     const playBootSound = () => {
-      if (!alive || activeStage !== "psx-enter" || soundStarted || soundAttempting) return;
+      if (!alive || activeStage !== "psx-enter" || soundStarted) return;
+      // A user gesture must be allowed to retry even while an autoplay
+      // rejection is still settling.
+      soundAttempting = false;
+      if (soundAttempting) return;
       soundAttempting = true;
-      sound.currentTime = 0;
+      try {
+        sound.currentTime = 0;
+      } catch {
+        // The browser may not have loaded metadata yet; play() can still queue.
+      }
       const attempt = sound.play();
-      if (attempt) {
+      if (attempt && typeof attempt.then === "function") {
         attempt.then(() => {
           soundStarted = true;
           soundAttempting = false;
+          if (alive) setSoundBlocked(false);
         }).catch(() => {
-          // Autoplay may be blocked until the first user gesture.
           soundAttempting = false;
+          // Audible autoplay is restricted by some browsers. The same sound
+          // is retried synchronously on the first click, tap or key press.
+          if (alive) setSoundBlocked(true);
         });
       } else {
         soundStarted = true;
@@ -530,29 +543,37 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     };
 
     const unlockDuringBoot = () => playBootSound();
-    window.addEventListener("pointerdown", unlockDuringBoot);
-    window.addEventListener("keydown", unlockDuringBoot);
+    window.addEventListener("pointerdown", unlockDuringBoot, true);
+    window.addEventListener("touchstart", unlockDuringBoot, { capture: true, passive: true });
+    window.addEventListener("keydown", unlockDuringBoot, true);
 
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
     const run = async () => {
-      window.setTimeout(playBootSound, 320);
+      // Attempt immediately; browsers that block audible autoplay expose a
+      // small click/tap/key hint while the PSX logo is still on screen.
+      window.setTimeout(playBootSound, 120);
 
-      // PSX 1: slow right-to-left reveal, short hold, right-to-left wipe-out.
       await wait(3550);
       if (!alive) return;
       activeStage = "psx-exit";
       setStage("psx-exit");
-      await wait(1900);
+
+      // Let the complete exit animation finish, then show a clean white card
+      // before NEXA enters. This prevents the two logo layers from overlapping.
+      await wait(2150);
+      if (!alive) return;
+      activeStage = "nexa-blank";
+      setStage("nexa-blank");
+      await wait(360);
       if (!alive) return;
 
-      // NEXA: the same calm wipe treatment on its white screen.
       activeStage = "nexa-enter";
       setStage("nexa-enter");
       await wait(3550);
       if (!alive) return;
       activeStage = "nexa-exit";
       setStage("nexa-exit");
-      await wait(1900);
+      await wait(2150);
       if (!alive) return;
 
       sound.pause();
@@ -563,12 +584,16 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
     return () => {
       alive = false;
       sound.pause();
-      window.removeEventListener("pointerdown", unlockDuringBoot);
-      window.removeEventListener("keydown", unlockDuringBoot);
+      sound.removeAttribute("src");
+      sound.load();
+      window.removeEventListener("pointerdown", unlockDuringBoot, true);
+      window.removeEventListener("touchstart", unlockDuringBoot, true);
+      window.removeEventListener("keydown", unlockDuringBoot, true);
     };
   }, []);
 
   const psxVisible = stage === "psx-enter" || stage === "psx-exit";
+  const nexaVisible = stage === "nexa-enter" || stage === "nexa-exit";
   return (
     <div className="brand-boot-overlay" aria-label="Secret Tales – PSX 1 und NEXA">
       {psxVisible ? (
@@ -579,8 +604,11 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             className="brand-boot-logo brand-boot-logo-psx"
             draggable={false}
           />
+          {soundBlocked && stage === "psx-enter" ? (
+            <p className="brand-boot-sound-hint">KLICKEN ODER TASTE DRÜCKEN · TON AKTIVIEREN</p>
+          ) : null}
         </div>
-      ) : (
+      ) : nexaVisible ? (
         <div className={`brand-boot-stage brand-boot-nexa ${stage === "nexa-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
           <img
             src={gameAsset("/images/nexa-nostalgic-entertainment.webp")}
@@ -589,6 +617,8 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             draggable={false}
           />
         </div>
+      ) : (
+        <div className="brand-boot-stage brand-boot-nexa" aria-hidden="true" />
       )}
     </div>
   );
