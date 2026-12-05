@@ -497,6 +497,8 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   for (const clip of clips) {
     const key = kikoActionKey(clip.name);
     if (!key) continue;
+    // The game moves the character root itself; keep Mixamo Hips X/Z in-place.
+    lockHips(clip);
     if (!mapped.has(key)) mapped.set(key, clip);
   }
 
