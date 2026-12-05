@@ -145,7 +145,7 @@ jobs:
       - name: Prepare Kiko v5 Mixamo rig, textures and animations
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends blender
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
           blender --background --python scripts/prepare-kiko-v5.py
           ls -lh artifacts/3d-game/public/models/kiko-v5.glb
 
