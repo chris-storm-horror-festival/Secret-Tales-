@@ -413,13 +413,19 @@ function playGait(actor: Actor, name: string, scale: number) {
   const actions = actor.actions;
   if (!actions) return;
   const token = `${name}@${scale}`;
-  if (actor.clip === token) return;
   const next = actions[name];
   if (!next) return;
   const previous = actor.clip?.split("@")[0];
+  if (actor.clip === token && next.isRunning()) return;
   if (previous && previous !== name && actions[previous]) actions[previous].fadeOut(0.12);
-  if (previous !== name) {
+
+  // Re-activate a clip if it was stopped/finished, but never reset a clip that
+  // is already running. This keeps looping Mixamo locomotion stable.
+  if (previous !== name || !next.isRunning()) {
     next.reset();
+    next.enabled = true;
+    next.paused = false;
+    next.setEffectiveWeight(1);
     next.fadeIn(0.12);
     next.play();
   }
@@ -433,19 +439,21 @@ function alignKikoFootBonesToGround(actor: Actor) {
   const feet = actor.groundFeet;
   if (!offsetGroup || !feet || actor.groundSoleOffset === undefined) return;
 
-  // Read only the two animated foot joints. The animated GLB lives inside a
-  // separate holder group, so this ground correction never edits transforms
-  // controlled by the AnimationMixer.
+  // Work in the holder group's LOCAL coordinates. worldToLocal() on actor.root
+  // included the previous holder offset and caused an alternating +/- offset
+  // every frame (visible floor flicker and a sinking character).
   actor.root.updateWorldMatrix(true, true);
-  const leftWorld = feet[0].getWorldPosition(new THREE.Vector3());
-  const rightWorld = feet[1].getWorldPosition(new THREE.Vector3());
-  const leftLocal = actor.root.worldToLocal(leftWorld);
-  const rightLocal = actor.root.worldToLocal(rightWorld);
+  const leftLocal = offsetGroup.worldToLocal(feet[0].getWorldPosition(new THREE.Vector3()));
+  const rightLocal = offsetGroup.worldToLocal(feet[1].getWorldPosition(new THREE.Vector3()));
   const lowestFootJoint = Math.min(leftLocal.y, rightLocal.y);
-  const targetSoleY = lowestFootJoint + actor.groundSoleOffset;
-  if (!Number.isFinite(targetSoleY)) return;
-  offsetGroup.position.y = -targetSoleY;
-  actor.root.updateWorldMatrix(true, true);
+  const targetOffsetY = -lowestFootJoint - actor.groundSoleOffset;
+  if (!Number.isFinite(targetOffsetY)) return;
+
+  // Set an absolute offset, never add the previous correction again.
+  if (Math.abs(offsetGroup.position.y - targetOffsetY) > 0.0001) {
+    offsetGroup.position.y = targetOffsetY;
+    actor.root.updateWorldMatrix(true, true);
+  }
 }
 
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
@@ -711,7 +719,14 @@ function makeKiko(): Actor {
     action.clampWhenFinished = false;
   }
   const initialAction = actions.idle ?? actions.walk ?? actions.run;
-  initialAction?.reset().play();
+  if (initialAction) {
+    initialAction.reset();
+    initialAction.enabled = true;
+    initialAction.paused = false;
+    initialAction.setEffectiveWeight(1);
+    initialAction.setLoop(THREE.LoopRepeat, Infinity);
+    initialAction.play();
+  }
   mixer.update(0);
 
   // Find the actual Mixamo foot joints once. Their small joint-to-sole offset
@@ -755,6 +770,8 @@ function makeKiko(): Actor {
     spare: empty(),
     mixer,
     actions,
+    clip: initialAction ? `${kikoActionKey(initialAction.getClip().name) ?? "idle"}@1` : undefined,
+    clipScale: 1,
   };
 }
 
