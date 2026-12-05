@@ -649,7 +649,7 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   return bounds;
 }
 
-export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
+export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2, textureOverride?: THREE.Texture) {
   // First verify the actual Hips-to-Head direction. GLTFLoader normally gives
   // us a Y-up scene; this only repairs a clearly tilted imported rig.
   model.updateWorldMatrix(true, true);
@@ -811,12 +811,23 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const gameMaterials = sourceMaterials.map((source) => {
       const gltfMaterial = source as THREE.MeshStandardMaterial;
-      if (!gltfMaterial.map) {
-        throw new Error(`Kikos GLB-Material "${gltfMaterial.name || "unnamed"}" enthält keine eingebettete Meshy-Textur.`);
+      // Prefer the standalone original Meshy albedo loaded by LastStop. The
+      // embedded GLB map remains a fallback if the separate image is unavailable.
+      const albedo = textureOverride ?? gltfMaterial.map;
+      if (!albedo) {
+        throw new Error(`Kikos Meshy-Textur fehlt für Material "${gltfMaterial.name || "unnamed"}".`);
       }
-      const material = new THREE.MeshLambertMaterial({
-        map: gltfMaterial.map,
-        color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      albedo.magFilter = THREE.NearestFilter;
+      albedo.minFilter = THREE.NearestFilter;
+      albedo.generateMipmaps = false;
+      albedo.needsUpdate = true;
+
+      // MeshBasicMaterial deliberately does not depend on world lighting. This
+      // keeps the textured player visible in dark PSX scenes and under fog.
+      const material = new THREE.MeshBasicMaterial({
+        map: albedo,
+        color: 0xffffff,
         vertexColors: mesh.geometry.hasAttribute("color"),
         flatShading: true,
         dithering: true,
@@ -827,13 +838,7 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
         side: THREE.DoubleSide,
       });
       material.fog = true;
-      if (material.map) {
-        material.map.colorSpace = THREE.SRGBColorSpace;
-        material.map.magFilter = THREE.NearestFilter;
-        material.map.minFilter = THREE.NearestFilter;
-        material.map.generateMipmaps = false;
-        material.map.needsUpdate = true;
-      }
+      material.toneMapped = false;
       applyPs1(material);
       return material;
     });
