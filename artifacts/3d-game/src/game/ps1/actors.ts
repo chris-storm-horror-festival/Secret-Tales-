@@ -509,6 +509,27 @@ function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
   return boneCount > 1 ? bounds : new THREE.Box3();
 }
 
+function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
+    mesh.skeleton.update();
+    const position = mesh.geometry.getAttribute("position");
+    if (!position) return;
+    for (let index = 0; index < position.count; index += 1) {
+      mesh.getVertexPosition(index, point);
+      point.applyMatrix4(mesh.matrixWorld);
+      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        bounds.expandByPoint(point);
+      }
+    }
+  });
+  return bounds;
+}
+
 function normalizeKikoMeshToRig(model: THREE.Object3D, rigBounds: THREE.Box3) {
   // The actual published GLB has a valid texture and one SkinnedMesh, but its
   // POSITION accessor is roughly 100x smaller than the Mixamo joint envelope.
@@ -655,8 +676,30 @@ function makeKiko(): Actor {
   if (!kikoTemplate || kikoClips.length < 2) {
     throw new Error("Die neue Kiko-Figur muss vor dem Spielstart geladen werden.");
   }
-  const root = new THREE.Group();
   const body = cloneSkeleton(kikoTemplate);
+  const rigBounds = getKikoRigBounds(body);
+  const meshBounds = getKikoSkinnedMeshBounds(body);
+  const rigHeight = rigBounds.getSize(new THREE.Vector3()).y;
+  const meshHeight = meshBounds.getSize(new THREE.Vector3()).y;
+
+  // Never leave the player invisible if a browser/driver cannot evaluate the
+  // imported skin correctly. Fall back to the existing visible PS1 body only
+  // when the imported mesh still occupies less than half of its own rig.
+  if (
+    rigBounds.isEmpty() ||
+    !Number.isFinite(rigHeight) ||
+    !Number.isFinite(meshHeight) ||
+    rigHeight < 1 ||
+    meshHeight < rigHeight * 0.5
+  ) {
+    console.warn("[KIKO] Imported mesh did not reach the rig envelope; using visible PS1 fallback.", {
+      rigHeight,
+      meshHeight,
+    });
+    return makeActor("marius", true);
+  }
+
+  const root = new THREE.Group();
   root.add(body);
   const mixer = new THREE.AnimationMixer(body);
   const actions: Record<string, THREE.AnimationAction> = {};
