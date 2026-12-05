@@ -487,10 +487,39 @@ function kikoActionKey(name: string): string | null {
   return null;
 }
 
+function getKikoRestBounds(model: THREE.Object3D): THREE.Box3 {
+  // Box3.setFromObject can return an empty box for a freshly loaded SkinnedMesh
+  // before its skeleton has been evaluated. Measure the mesh's bind-pose
+  // geometry bounds in world space instead; this is stable before animation.
+  model.updateMatrixWorld(true);
+  const bounds = new THREE.Box3();
+  const meshBounds = new THREE.Box3();
+  let foundMesh = false;
+
+  model.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox) return;
+    meshBounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+    if (meshBounds.isEmpty()) return;
+    if (!foundMesh) {
+      bounds.copy(meshBounds);
+      foundMesh = true;
+    } else {
+      bounds.union(meshBounds);
+    }
+  });
+
+  return foundMesh ? bounds : new THREE.Box3();
+}
+
 export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
-  const height = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
+  const restBounds = getKikoRestBounds(model);
+  const height = restBounds.getSize(new THREE.Vector3()).y;
   if (!Number.isFinite(height) || height < 0.2) {
-    throw new Error("Das neue Kiko-Mixamo-Modell hat keine gültige Körperhöhe.");
+    throw new Error(`Das neue Kiko-Mixamo-Modell hat keine gültige Körperhöhe (gemessen: ${height.toFixed(3)} m).`);
   }
 
   const mapped = new Map<string, THREE.AnimationClip>();
@@ -515,7 +544,7 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     ? targetHeight
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
-  const bounds = new THREE.Box3().setFromObject(model);
+  const bounds = getKikoRestBounds(model);
   model.position.y -= bounds.min.y;
   model.updateMatrixWorld(true);
   model.traverse((object) => {
