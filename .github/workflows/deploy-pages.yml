@@ -46,6 +46,14 @@ jobs:
           cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/psx1-play-system-1.webp" public/images/psx1-play-system-1.webp
           cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/nexa-nostalgic-entertainment.webp" public/images/nexa-nostalgic-entertainment.webp
           cp "../../PSX1_NEXA_Slow_Wipe_Bootup/assets/psx1-boot-ident.wav" public/images/psx1-boot-ident.wav
+          # Serve the 3.82s ident as MP3 for reliable Safari/Chrome decoding.
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          mkdir -p public/audio
+          ffmpeg -hide_banner -loglevel error -y -i public/images/psx1-boot-ident.wav -vn -ac 2 -ar 44100 -codec:a libmp3lame -b:a 192k public/audio/psx1-boot-ident.mp3
+          test -s public/audio/psx1-boot-ident.mp3
           cp "$ASSET_DIR/healthbar.webp" public/images/health-bar.webp
           cp "$ASSET_DIR/inventory.webp" public/images/inventory-panel.webp
           cp ../../Schneeflocke_10x10.webp public/images/snowflake-10x10.webp
