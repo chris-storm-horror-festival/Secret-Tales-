@@ -659,9 +659,18 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // accidentally shrunk during OBJ weight transfer.
   const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
   const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.25) {
+  // This GLB stores the armature under a 0.01 node scale. The exported mesh
+  // has already been converted to the armature's local Y-up basis, so its
+  // rest-space world bound is intentionally about 0.0189 m before fitting.
+  // Do not reject it as a missing OBJ: the outer model scale below compensates
+  // for that nested scale and fits the measured bound to the 2.2 m mannequin.
+  if (
+    sourceMeshBounds.isEmpty() ||
+    !Number.isFinite(measuredHeight) ||
+    measuredHeight < 1e-5
+  ) {
     throw new Error(
-      `Kikos originales OBJ-Mesh ist zu klein oder fehlt (Höhe: ${measuredHeight.toFixed(5)} m).`
+      `Kikos originales OBJ-Mesh fehlt oder hat ungültige Maße (Höhe: ${measuredHeight.toFixed(5)} m).`
     );
   }
   const height = measuredHeight;
@@ -694,7 +703,9 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   const fittedHeight = Number.isFinite(targetHeight) && targetHeight >= 1.8 && targetHeight <= 3.0
     ? targetHeight
     : 2.2;
-  model.scale.setScalar(fittedHeight / height);
+  // Multiply the existing root scale instead of replacing it: measuredHeight
+  // already includes every transform that was present during the bounds pass.
+  model.scale.multiplyScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
 
   // Verify the actual world-space bone height after applying the scale.
