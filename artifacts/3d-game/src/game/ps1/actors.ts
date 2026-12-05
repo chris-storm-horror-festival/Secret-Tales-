@@ -901,7 +901,6 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
         map: albedo,
         color: 0xffffff,
         vertexColors: mesh.geometry.hasAttribute("color"),
-        flatShading: true,
         dithering: true,
         transparent: false,
         opacity: 1,
