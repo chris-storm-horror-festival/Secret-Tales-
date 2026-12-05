@@ -560,6 +560,7 @@ export class NightEngine {
   private best: Best = { bestStreak: 0, bestCash: 0 };
   private muted = false;
   private mouthShown = false;
+  private phoneCallHurt = false;
 
   private onKeyDown: (e: KeyboardEvent) => void;
   private onKeyUp: (e: KeyboardEvent) => void;
@@ -1145,6 +1146,7 @@ export class NightEngine {
       return;
     }
     if (this.line || this.queue.length) {
+      this.phoneCallHurt = false;
       this.nextLine();
       this.trySpawn();
       this.briefOpen = false;
@@ -1192,6 +1194,7 @@ export class NightEngine {
     const heard =
       spot.id === "phone" ? "phone" : spot.id === "wc" || spot.id === "stall" ? "door" : spot.id === "car" ? "key" : "pickup";
     playClip(heard);
+    this.phoneCallHurt = spot.id === "phone";
     const text =
       spot.id === "way"
         ? "Der Pfeil zeigt die Straße runter. Bergheim. Keine Kette mehr. Ich geh einfach weiter."
@@ -2541,8 +2544,10 @@ export class NightEngine {
     }
     if (this.note || this.line || this.blurb || this.aside || this.lockOpen || this.qte > 0 || this.mapOpen || this.loadName || this.invOpen) {
       this.speed = 0;
-      this.gait = "idle";
-      stepMarius(this.marius, "idle", 0, this.life);
+      this.gait = this.phoneCallHurt ? "hurt" : "idle";
+      // Keep the phone-call injured-idle clip advancing and looping until the
+      // player dismisses the call dialogue.
+      stepMarius(this.marius, this.phoneCallHurt ? "hurt" : "idle", dt, this.life);
       return;
     }
     if (this.shoveLeft > 0) {
