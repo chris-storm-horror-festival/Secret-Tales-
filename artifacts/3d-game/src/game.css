@@ -456,3 +456,115 @@
     min-height: 60px;
   }
 }
+
+
+/* PSX 1 → NEXA startup cards: slow right-to-left wipe, before the game intro. */
+.brand-boot-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  background: #000;
+  isolation: isolate;
+}
+.brand-boot-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.brand-boot-psx { background: #000; }
+.brand-boot-nexa { background: #fff; }
+.brand-boot-logo {
+  display: block;
+  max-width: 90%;
+  max-height: 82%;
+  width: min(88%, 1100px);
+  height: auto;
+  object-fit: contain;
+  opacity: 0;
+  clip-path: inset(0 0 0 100%);
+  transform: translateX(28px) scale(.985);
+  filter: blur(6px);
+  will-change: clip-path, opacity, transform, filter;
+}
+.brand-boot-logo-psx { max-height: 76%; }
+.brand-boot-logo-nexa {
+  width: min(66%, 720px);
+  max-height: 82%;
+}
+.brand-boot-enter .brand-boot-logo {
+  animation: secret-brand-wipe-in 2.85s cubic-bezier(.16,.72,.22,1) .12s both;
+}
+.brand-boot-exit .brand-boot-logo {
+  animation: secret-brand-wipe-out 1.9s cubic-bezier(.62,.02,.82,.38) both;
+}
+@keyframes secret-brand-wipe-in {
+  0% {
+    clip-path: inset(0 0 0 100%);
+    opacity: 0;
+    transform: translateX(28px) scale(.985);
+    filter: blur(6px);
+  }
+  36% { opacity: .66; filter: blur(2px); }
+  100% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: blur(0);
+  }
+}
+@keyframes secret-brand-wipe-out {
+  0% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: blur(0);
+  }
+  100% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0;
+    transform: translateX(-14px) scale(1.012);
+    filter: blur(5px);
+  }
+}
+.brand-boot-sound-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 3;
+  margin: 0;
+  padding: 10px 18px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(235, 235, 235, .52);
+  background: rgba(0, 0, 0, .78);
+  color: rgba(255, 255, 255, .9);
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .16em;
+  text-align: center;
+  pointer-events: auto;
+  cursor: pointer;
+  text-shadow: 0 1px 3px #000;
+  animation: brand-boot-hint-pulse 1.8s ease-in-out infinite;
+}
+.brand-boot-sound-hint:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+}
+@keyframes brand-boot-hint-pulse {
+  0%, 100% { opacity: .48; }
+  50% { opacity: 1; }
+}
+@media (max-width: 650px) {
+  .brand-boot-logo-psx { width: 94%; max-height: 72%; }
+  .brand-boot-logo-nexa { width: 86%; max-height: 78%; }
+  .brand-boot-sound-hint { bottom: max(12px, env(safe-area-inset-bottom)); padding: 9px 14px; font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brand-boot-enter .brand-boot-logo,
+  .brand-boot-exit .brand-boot-logo {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

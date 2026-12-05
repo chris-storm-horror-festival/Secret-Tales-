@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import sys
 from pathlib import Path
 
 import bpy
@@ -50,6 +51,29 @@ def get_fcurves(action):
         return list(action.fcurves)
     except Exception:
         return []
+
+
+def action_motion_curve_count(action) -> int:
+    dynamic = 0
+    for curve in get_fcurves(action):
+        values = [point.co.y for point in curve.keyframe_points]
+        if len(values) > 1 and max(values) - min(values) > 1e-5:
+            dynamic += 1
+    return dynamic
+
+
+def compatible_action_slot(action, armature):
+    slots = list(getattr(action, "slots", []))
+    if not slots:
+        return None
+    # Blender 4.4+ Actions are slotted. A copied FBX Action can retain a slot
+    # linked to its temporary source armature; explicitly choose a compatible
+    # Object slot for the final base armature.
+    candidates = [
+        slot for slot in slots
+        if getattr(slot, "target_id_type", "OBJECT") in {"OBJECT", "UNSPECIFIED"}
+    ]
+    return candidates[0] if candidates else slots[0]
 
 
 def import_fbx(path: Path):
@@ -109,8 +133,13 @@ def import_fbx(path: Path):
 
 
 def copy_and_retarget_action(action, label: str, source_armature, target_armature):
-    copied = action.copy()
-    copied.name = label
+    """Bake a Mixamo FBX action onto the final OBJ/Idle armature.
+
+    Blender 4.5's imported FBX Action Slots can retain source-object bindings
+    even when F-curves are copied or an NLA strip is assigned a new slot.
+    Evaluate the source armature and key the resulting pose on the final rig.
+    keyframe_insert creates the correct Action Slot for the target armature.
+    """
     source_names = {normalized_bone_name(bone.name) for bone in source_armature.data.bones}
     target_lookup = {
         normalized_bone_name(bone.name): bone.name
@@ -124,38 +153,194 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
             "Mixamo bones match the base rig"
         )
 
-    curves = get_fcurves(copied)
-    bone_curves = 0
-    matched_curves = 0
-    missing_names = set()
-    for curve in curves:
-        match = re.search(r'pose\.bones\["([^"]+)"\]', curve.data_path)
-        if not match:
-            continue
-        bone_curves += 1
-        source_name = match.group(1)
-        target_name = target_lookup.get(normalized_bone_name(source_name))
-        if target_name is None:
-            missing_names.add(source_name)
-            continue
-        matched_curves += 1
-        if target_name != source_name:
-            curve.data_path = curve.data_path.replace(
-                f'pose.bones["{source_name}"]',
-                f'pose.bones["{target_name}"]',
+    source_curves = get_fcurves(action)
+    if not source_curves:
+        raise RuntimeError(f"Animation {label} has no source F-curves")
+    source_dynamic = action_motion_curve_count(action)
+    if source_dynamic == 0:
+        raise RuntimeError(f"Animation {label} contains no changing source F-curves")
+
+    source_anim = source_armature.animation_data_create()
+    source_anim.action = action
+    source_slot = compatible_action_slot(action, source_armature)
+    if source_slot is not None and hasattr(source_anim, "action_slot"):
+        source_anim.action_slot = source_slot
+
+    start = int(round(action.frame_range[0]))
+    end = int(round(action.frame_range[1]))
+    frames = list(range(start, end + 1))
+    if len(frames) < 2:
+        raise RuntimeError(f"Animation {label} has fewer than two sample frames")
+
+    # Capture the evaluated source pose before replacing anything on the base
+    # armature. This also handles Idle.fbx where source and target are the same ID.
+    target_names = {
+        normalized_bone_name(bone.name): bone.name
+        for bone in target_armature.pose.bones
+    }
+    pose_samples = []
+    source_pose_change = 0.0
+    previous_signature = None
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
+    for frame in frames:
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        frame_pose = {}
+        signature = []
+        for source_bone in source_armature.pose.bones:
+            normalized = normalized_bone_name(source_bone.name)
+            target_name = target_lookup.get(normalized)
+            if target_name is None or normalized not in target_names:
+                continue
+            rotation_mode = source_bone.rotation_mode
+            rotation_value = (
+                tuple(source_bone.rotation_quaternion)
+                if rotation_mode == "QUATERNION"
+                else tuple(source_bone.rotation_axis_angle)
+                if rotation_mode == "AXIS_ANGLE"
+                else tuple(source_bone.rotation_euler)
+            )
+            values = {
+                "location": tuple(source_bone.location),
+                "rotation_mode": rotation_mode,
+                "rotation": rotation_value,
+                "scale": tuple(source_bone.scale),
+            }
+            frame_pose[target_name] = values
+            signature.extend(values["location"])
+            signature.extend(values["rotation"])
+            signature.extend(values["scale"])
+        if previous_signature is not None:
+            source_pose_change = max(
+                source_pose_change,
+                max((abs(a - b) for a, b in zip(signature, previous_signature)), default=0.0),
+            )
+        previous_signature = signature
+        pose_samples.append((frame, frame_pose))
+
+    scene.frame_set(previous_frame)
+    bpy.context.view_layer.update()
+    if source_pose_change <= 1e-5:
+        raise RuntimeError(
+            f"Source FBX animation {label} does not change the evaluated pose on its rig"
+        )
+
+    target_anim = target_armature.animation_data_create()
+    # Clearing the Action already clears its slot in Blender 4.5.
+    target_anim.action = None
+    if hasattr(target_anim, "use_nla"):
+        target_anim.use_nla = False
+
+    copied = bpy.data.actions.new(name=label)
+    target_anim.action = copied
+    # Bind an explicit Object slot to the final armature before inserting keys.
+    # This avoids Blender 4.5 creating a detached "Legacy Slot" on first insert.
+    target_slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
+    target_anim.action_slot = target_slot
+
+    for frame, frame_pose in pose_samples:
+        scene.frame_set(frame)
+        for target_name, values in frame_pose.items():
+            target_bone = target_armature.pose.bones.get(target_name)
+            if target_bone is None:
+                continue
+            target_bone.rotation_mode = values["rotation_mode"]
+            target_bone.location = values["location"]
+            target_bone.scale = values["scale"]
+            if values["rotation_mode"] == "QUATERNION":
+                target_bone.rotation_quaternion = values["rotation"]
+                rotation_path = "rotation_quaternion"
+            elif values["rotation_mode"] == "AXIS_ANGLE":
+                target_bone.rotation_axis_angle = values["rotation"]
+                rotation_path = "rotation_axis_angle"
+            else:
+                target_bone.rotation_euler = values["rotation"]
+                rotation_path = "rotation_euler"
+
+            target_bone.keyframe_insert(data_path="location", frame=frame, group=target_name)
+            target_bone.keyframe_insert(data_path=rotation_path, frame=frame, group=target_name)
+            target_bone.keyframe_insert(data_path="scale", frame=frame, group=target_name)
+
+    copied = target_anim.action
+    if copied is None:
+        raise RuntimeError(f"Blender failed to create a baked Action for {label}")
+    copied.name = label
+    target_slot = getattr(target_anim, "action_slot", None)
+    if target_slot is None:
+        raise RuntimeError(f"Baked Action {label} has no slot bound to the target armature")
+
+    for curve in get_fcurves(copied):
+        for point in curve.keyframe_points:
+            point.interpolation = "LINEAR"
+        curve.update()
+
+    dynamic_curves = action_motion_curve_count(copied)
+    if dynamic_curves == 0:
+        raise RuntimeError(f"Baked Action {label} contains no changing F-curves")
+    copied.use_fake_user = True
+    log(
+        f"  baked retarget {label}: skeleton overlap={ratio:.0%}, "
+        f"source dynamic curves={source_dynamic}, target dynamic curves={dynamic_curves}, "
+        f"frames={len(frames)}, target slot={target_slot.identifier}"
+    )
+    verify_action_evaluates_on_rig(copied, target_slot, target_armature, label)
+    return copied
+
+def evaluated_rig_signature(armature):
+    bpy.context.view_layer.update()
+    values = []
+    for pose_bone in armature.pose.bones:
+        matrix = pose_bone.matrix
+        values.extend(component for row in matrix for component in row)
+    return values
+
+
+def verify_action_evaluates_on_rig(action, slot, armature, label):
+    """Prove the slotted Action actually animates the final Idle.fbx armature."""
+    animation_data = armature.animation_data_create()
+    previous_action = animation_data.action
+    previous_slot = getattr(animation_data, "action_slot", None)
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
+
+    try:
+        animation_data.action = action
+        if slot is not None and hasattr(animation_data, "action_slot"):
+            animation_data.action_slot = slot
+
+        start = int(round(action.frame_range[0]))
+        end = int(round(action.frame_range[1]))
+        sample_frames = sorted({start, max(start, (start + end) // 2), end})
+        signatures = []
+        for frame in sample_frames:
+            scene.frame_set(frame)
+            signatures.append(evaluated_rig_signature(armature))
+
+        maximum_delta = 0.0
+        for first, second in zip(signatures, signatures[1:]):
+            maximum_delta = max(
+                maximum_delta,
+                max((abs(a - b) for a, b in zip(first, second)), default=0.0),
             )
 
-    if bone_curves and matched_curves / bone_curves < 0.85:
-        raise RuntimeError(
-            f"Animation {label} has unmatched bone tracks: "
-            f"{matched_curves}/{bone_curves}; missing={sorted(missing_names)[:12]}"
+        if maximum_delta <= 1e-5:
+            raise RuntimeError(
+                f"Action {label!r} has moving F-curves but does not animate the "
+                f"target rig through its Action Slot ({getattr(slot, 'identifier', None)}); "
+                "refusing to export a static character"
+            )
+
+        log(
+            f"  evaluated rig motion {label}: max pose delta={maximum_delta:.6f}, "
+            f"frames={sample_frames}"
         )
-    log(
-        f"  retarget {label}: skeleton overlap={ratio:.0%}, "
-        f"bone tracks={matched_curves}/{bone_curves}"
-    )
-    copied.use_fake_user = True
-    return copied
+    finally:
+        animation_data.action = previous_action
+        if previous_action is not None and previous_slot is not None and hasattr(animation_data, "action_slot"):
+            animation_data.action_slot = previous_slot
+        scene.frame_set(previous_frame)
+        bpy.context.view_layer.update()
 
 
 def connect_texture(material, image):
@@ -182,6 +367,7 @@ def normalize_meshes_to_armature(meshes, armature) -> None:
     coordinates are much smaller than the rig. Correct mesh data before the
     glTF exporter creates skin and inverse-bind matrices.
     """
+    previous_pose_position = armature.data.pose_position
     armature.data.pose_position = "REST"
     bpy.context.view_layer.update()
 
@@ -246,11 +432,18 @@ def normalize_meshes_to_armature(meshes, armature) -> None:
                 "around its bind-pose centre to match the Mixamo rig"
             )
 
+    # Restore the imported armature's animation mode after measuring its
+    # bind-pose dimensions. Leaving this at REST makes Blender ignore every
+    # FBX/NLA action, which exports eight named but completely static clips.
+    armature.data.pose_position = previous_pose_position or "POSE"
+    if armature.data.pose_position != "POSE":
+        armature.data.pose_position = "POSE"
     bpy.context.view_layer.update()
     if corrected == 0:
         log("Kiko mesh dimensions already match the Mixamo rig; no correction applied")
     else:
         log(f"Kiko mesh normalization complete: {corrected} mesh object(s) corrected")
+    log(f"Restored Mixamo armature pose mode: {armature.data.pose_position}")
 
 
 def install_original_obj_mesh(skinned_mesh, armature) -> None:
@@ -293,24 +486,26 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
-    # FBX and OBJ importers apply different object-level unit transforms.
-    # Align their local rest-pose bounds explicitly instead of multiplying
-    # OBJ coordinates by the FBX object's inverse world scale.
+    # The source FBX skin mesh is stored at 0.01 object scale, while the
+    # Mixamo bones and the original Meshy OBJ are in metre-like rig space.
+    # Matching OBJ to the tiny FBX mesh bounds shrinks the visible body 100x.
+    # Use the actual rest-bone envelope in the skin object's local space.
+    bpy.context.view_layer.update()
+    armature_to_skin = skinned_mesh.matrix_world.inverted_safe() @ armature.matrix_world
+    rig_min = Vector((float("inf"),) * 3)
+    rig_max = Vector((float("-inf"),) * 3)
+    for bone in armature.data.bones:
+        for endpoint in (bone.head_local, bone.tail_local):
+            point = armature_to_skin @ endpoint
+            rig_min.x = min(rig_min.x, point.x)
+            rig_min.y = min(rig_min.y, point.y)
+            rig_min.z = min(rig_min.z, point.z)
+            rig_max.x = max(rig_max.x, point.x)
+            rig_max.y = max(rig_max.y, point.y)
+            rig_max.z = max(rig_max.z, point.z)
+
     new_data = obj_mesh.data.copy()
     new_data.name = "Kiko Original OBJ Geometry"
-    nearest_tree = KDTree(len(source_mesh.vertices))
-    source_min = Vector((float("inf"),) * 3)
-    source_max = Vector((float("-inf"),) * 3)
-    for vertex in source_mesh.vertices:
-        source_min.x = min(source_min.x, vertex.co.x)
-        source_min.y = min(source_min.y, vertex.co.y)
-        source_min.z = min(source_min.z, vertex.co.z)
-        source_max.x = max(source_max.x, vertex.co.x)
-        source_max.y = max(source_max.y, vertex.co.y)
-        source_max.z = max(source_max.z, vertex.co.z)
-        nearest_tree.insert(vertex.co, vertex.index)
-    nearest_tree.balance()
-
     obj_min = Vector((float("inf"),) * 3)
     obj_max = Vector((float("-inf"),) * 3)
     for vertex in new_data.vertices:
@@ -321,45 +516,53 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
         obj_max.y = max(obj_max.y, vertex.co.y)
         obj_max.z = max(obj_max.z, vertex.co.z)
 
-    source_size = source_max - source_min
+    rig_size = rig_max - rig_min
     obj_size = obj_max - obj_min
-    if min(source_size) <= 1e-8 or min(obj_size) <= 1e-8:
-        raise RuntimeError("Kiko OBJ or FBX mesh has a zero-sized axis")
-    source_center = (source_min + source_max) * 0.5
+    if min(rig_size) <= 1e-8 or min(obj_size) <= 1e-8:
+        raise RuntimeError("Kiko OBJ or Mixamo rig has a zero-sized axis")
+    rig_center = (rig_min + rig_max) * 0.5
     obj_center = (obj_min + obj_max) * 0.5
     axis_scale = Vector((
-        source_size.x / obj_size.x,
-        source_size.y / obj_size.y,
-        source_size.z / obj_size.z,
+        rig_size.x / obj_size.x,
+        rig_size.y / obj_size.y,
+        rig_size.z / obj_size.z,
     ))
     log(
-        "OBJ/FBX local bounds alignment: "
+        "Original OBJ aligned to Mixamo bone envelope (not tiny FBX mesh bounds): "
         f"obj_size={[round(v, 5) for v in obj_size]}, "
-        f"fbx_size={[round(v, 5) for v in source_size]}, "
+        f"rig_size={[round(v, 5) for v in rig_size]}, "
         f"axis_scale={[round(v, 5) for v in axis_scale]}"
     )
+    if min(axis_scale) < 0.25 or max(axis_scale) > 4.0:
+        raise RuntimeError(
+            "OBJ-to-rig scale is implausible; refusing to export an invisible Kiko: "
+            f"{[round(v, 5) for v in axis_scale]}"
+        )
 
-    source_diagonal = source_size.length
-    max_allowed_distance = max(source_diagonal * 0.08, 0.0001)
-    weight_sources = []
-    distances = []
+    # The OBJ and Idle.fbx were exported from the same Meshy retopology.
+    # Use the exact vertex-index correspondence when topology matches. This
+    # preserves skin weights without using the tiny 0.01-scale FBX vertices.
+    topology_matches = (
+        len(source_mesh.vertices) == len(new_data.vertices)
+        and len(source_mesh.polygons) == len(new_data.polygons)
+        and all(
+            tuple(source_poly.vertices) == tuple(obj_poly.vertices)
+            for source_poly, obj_poly in zip(source_mesh.polygons, new_data.polygons)
+        )
+    )
+    if not topology_matches:
+        raise RuntimeError(
+            "Original OBJ and Idle.fbx skin topology differ; refusing unsafe weight transfer"
+        )
+
+    weight_sources = list(range(len(new_data.vertices)))
+    distances = [0.0] * len(new_data.vertices)
     for vertex in new_data.vertices:
         vertex.co = Vector((
-            source_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
-            source_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
-            source_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
+            rig_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
+            rig_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
+            rig_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
         ))
-        _nearest_co, source_index, distance = nearest_tree.find(vertex.co)
-        if source_index is None:
-            raise RuntimeError(f"Could not find FBX skin weights for OBJ vertex {vertex.index}")
-        if distance > max_allowed_distance:
-            raise RuntimeError(
-                "Original OBJ does not spatially match the Idle.fbx skin mesh: "
-                f"vertex {vertex.index} nearest-weight distance={distance:.6f}, "
-                f"limit={max_allowed_distance:.6f}"
-            )
-        weight_sources.append(source_index)
-        distances.append(distance)
 
     # Replace the FBX geometry, but keep the armature object, mesh object
     # transform, parent and existing Armature modifier.
@@ -417,14 +620,6 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
 
     max_distance = max(distances) if distances else 0.0
     mean_distance = sum(distances) / max(1, len(distances))
-    topology_matches = (
-        len(source_mesh.vertices) == len(new_data.vertices)
-        and len(source_mesh.polygons) == len(new_data.polygons)
-        and all(
-            tuple(source_poly.vertices) == tuple(obj_poly.vertices)
-            for source_poly, obj_poly in zip(source_mesh.polygons, new_data.polygons)
-        )
-    )
     log(
         "Original OBJ installed on Idle.fbx skin: "
         f"vertices={len(new_data.vertices)}, polygons={len(new_data.polygons)}, "
@@ -503,17 +698,195 @@ def remove_import(objects, actions, images, keep_actions=None):
             bpy.data.images.remove(image)
 
 
-def read_glb_json(path: Path):
+def read_glb_chunks(path: Path):
     data = path.read_bytes()
-    if len(data) < 20:
+    if len(data) < 28:
         raise RuntimeError("Exported Kiko GLB is unexpectedly small")
     magic, version, total = struct.unpack_from("<4sII", data, 0)
     if magic != b"glTF" or version != 2 or total != len(data):
         raise RuntimeError("Exported Kiko GLB has an invalid header")
-    chunk_length, chunk_type = struct.unpack_from("<II", data, 12)
-    if chunk_type != 0x4E4F534A:
+
+    json_length, json_type = struct.unpack_from("<II", data, 12)
+    if json_type != 0x4E4F534A:
         raise RuntimeError("Exported Kiko GLB has no JSON metadata chunk")
-    return json.loads(data[20 : 20 + chunk_length].decode("utf-8").rstrip(" \t\r\n\0"))
+    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \t\r\n\0"))
+
+    bin_header = 20 + json_length
+    if bin_header + 8 > len(data):
+        raise RuntimeError("Exported Kiko GLB has no binary chunk")
+    bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
+    if bin_type != 0x004E4942:
+        raise RuntimeError("Exported Kiko GLB has an invalid binary chunk")
+    binary = data[bin_header + 8 : bin_header + 8 + bin_length]
+    return gltf, binary
+
+
+def compensate_glb_armature_scale_on_positions(path: Path):
+    """Undo the glTF exporter's duplicate application of the 0.01 FBX scale.
+
+    The skinned mesh POSITION accessor is emitted with the Armature object's
+    unit scale already baked into its vertices, while the same scale remains
+    on the Armature node that parents the skin. Undo that scale in POSITION
+    only, so the mesh and the 33-bone skeleton share the same local space.
+    UVs, normals, joints, weights, inverse bind matrices and embedded images
+    are left untouched.
+    """
+    data = path.read_bytes()
+    if len(data) < 28:
+        raise RuntimeError("Cannot compensate Kiko GLB: file is too small")
+    magic, version, total = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2 or total != len(data):
+        raise RuntimeError("Cannot compensate Kiko GLB: invalid header")
+
+    json_length, json_type = struct.unpack_from("<II", data, 12)
+    if json_type != 0x4E4F534A:
+        raise RuntimeError("Cannot compensate Kiko GLB: missing JSON chunk")
+    gltf = json.loads(data[20 : 20 + json_length].decode("utf-8").rstrip(" \t\r\n\0"))
+    bin_header = 20 + json_length
+    bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
+    if bin_type != 0x004E4942:
+        raise RuntimeError("Cannot compensate Kiko GLB: missing binary chunk")
+    binary_start = bin_header + 8
+    binary = bytearray(data[binary_start : binary_start + bin_length])
+
+    parents = {}
+    for parent_index, node in enumerate(gltf.get("nodes", [])):
+        for child_index in node.get("children", []):
+            parents[child_index] = parent_index
+
+    scaled_accessors = set()
+    reports = []
+    for node_index, node in enumerate(gltf.get("nodes", [])):
+        if "skin" not in node or "mesh" not in node:
+            continue
+        ancestor = parents.get(node_index)
+        armature_scale = None
+        while ancestor is not None:
+            parent_node = gltf["nodes"][ancestor]
+            scale = parent_node.get("scale", [1.0, 1.0, 1.0])
+            if (
+                len(scale) == 3
+                and 0.0001 < min(abs(value) for value in scale) < 0.1
+                and max(abs(value) for value in scale) - min(abs(value) for value in scale) < 1e-5
+            ):
+                armature_scale = abs(scale[0])
+                break
+            ancestor = parents.get(ancestor)
+
+        if armature_scale is None or abs(armature_scale - 1.0) < 1e-5:
+            continue
+        factor = 1.0 / armature_scale
+        if not 10.0 <= factor <= 1000.0:
+            raise RuntimeError(f"Unexpected Kiko armature scale compensation factor: {factor:.4f}")
+
+        mesh = gltf["meshes"][node["mesh"]]
+        for primitive in mesh.get("primitives", []):
+            accessor_index = primitive.get("attributes", {}).get("POSITION")
+            if accessor_index is None or accessor_index in scaled_accessors:
+                continue
+            accessor = gltf["accessors"][accessor_index]
+            if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
+                raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe scale compensation")
+            view = gltf["bufferViews"][accessor["bufferView"]]
+            stride = view.get("byteStride", 12)
+            if stride < 12:
+                raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
+            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            for vertex_index in range(accessor["count"]):
+                offset = start + vertex_index * stride
+                x, y, z = struct.unpack_from("<3f", binary, offset)
+                struct.pack_into("<3f", binary, offset, x * factor, y * factor, z * factor)
+            if "min" in accessor:
+                accessor["min"] = [value * factor for value in accessor["min"]]
+            if "max" in accessor:
+                accessor["max"] = [value * factor for value in accessor["max"]]
+            scaled_accessors.add(accessor_index)
+        reports.append((node.get("name", str(node_index)), armature_scale, factor))
+
+    if not reports or not scaled_accessors:
+        raise RuntimeError("Kiko GLB has no small scaled Armature parent to compensate")
+
+    json_bytes = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    bin_bytes = bytes(binary)
+    new_total = 12 + 8 + len(json_bytes) + 8 + len(bin_bytes)
+    output = (
+        struct.pack("<4sII", b"glTF", 2, new_total)
+        + struct.pack("<II", len(json_bytes), 0x4E4F534A)
+        + json_bytes
+        + struct.pack("<II", len(bin_bytes), 0x004E4942)
+        + bin_bytes
+    )
+    path.write_bytes(output)
+    for name, scale, factor in reports:
+        log(
+            f"GLB skin-space correction {name}: Armature scale={scale:.5f}, "
+            f"POSITION compensation={factor:.2f}x, accessors={len(scaled_accessors)}"
+        )
+
+
+def accessor_samples(gltf, binary, accessor_index):
+    accessor = gltf["accessors"][accessor_index]
+    view = gltf["bufferViews"][accessor["bufferView"]]
+    formats = {
+        5120: ("b", 1), 5121: ("B", 1),
+        5122: ("h", 2), 5123: ("H", 2),
+        5125: ("I", 4), 5126: ("f", 4),
+    }
+    components = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+    component_format, component_size = formats[accessor["componentType"]]
+    component_count = components[accessor["type"]]
+    item_size = component_size * component_count
+    stride = view.get("byteStride", item_size)
+    offset = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    values = []
+    unpacker = "<" + component_format * component_count
+    for sample_index in range(accessor["count"]):
+        values.append(struct.unpack_from(unpacker, binary, offset + sample_index * stride))
+    return values
+
+
+def validate_glb_animations(path: Path, gltf):
+    _gltf, binary = read_glb_chunks(path)
+    animations = gltf.get("animations", [])
+    if len(animations) != len(ANIMATIONS):
+        raise RuntimeError(
+            f"Expected {len(ANIMATIONS)} GLB animations, found {len(animations)}"
+        )
+
+    reports = []
+    for animation in animations:
+        dynamic_channels = 0
+        animated_samples = 0
+        max_samples = 0
+        for channel in animation.get("channels", []):
+            sampler = animation["samplers"][channel["sampler"]]
+            input_samples = accessor_samples(gltf, binary, sampler["input"])
+            output_samples = accessor_samples(gltf, binary, sampler["output"])
+            max_samples = max(max_samples, len(input_samples))
+            if len(input_samples) < 2 or len(output_samples) < 2:
+                continue
+            animated_samples += len(input_samples)
+            component_ranges = [
+                max(sample[component] for sample in output_samples)
+                - min(sample[component] for sample in output_samples)
+                for component in range(len(output_samples[0]))
+            ]
+            if any(value > 1e-5 for value in component_ranges):
+                dynamic_channels += 1
+
+        name = animation.get("name", "<unnamed>")
+        if dynamic_channels == 0:
+            raise RuntimeError(
+                f"GLB animation {name!r} is a static pose: all exported channels are constant"
+            )
+        reports.append((name, dynamic_channels, max_samples))
+        log(
+            f"GLB motion verified: {name}, dynamic channels={dynamic_channels}, "
+            f"samples/channel={max_samples}"
+        )
+
+    return reports
 
 
 def main():
@@ -561,6 +934,8 @@ def main():
 
     animation_data = base_armature.animation_data_create()
     animation_data.action = None
+    if hasattr(animation_data, "use_nla"):
+        animation_data.use_nla = True
     for track in list(animation_data.nla_tracks):
         animation_data.nla_tracks.remove(track)
 
@@ -576,9 +951,25 @@ def main():
         track.name = label
         strip = track.strips.new(label, start, action)
         strip.action = action
+        slot = compatible_action_slot(action, base_armature)
+        if slot is None:
+            raise RuntimeError(f"Animation {label} has no Action Slot compatible with the target armature")
+        verify_action_evaluates_on_rig(action, slot, base_armature, label)
+        if hasattr(strip, "action_slot"):
+            strip.action_slot = slot
         strip.blend_type = "REPLACE"
         strip.extrapolation = "NOTHING"
-        log(f"NLA clip ready: {label} ({action.frame_range[1] - action.frame_range[0]:.1f} frames)")
+        strip.blend_in = 0.0
+        strip.blend_out = 0.0
+        strip.repeat = 1.0
+        strip.scale = 1.0
+        strip.influence = 1.0
+        strip.mute = False
+        track.mute = False
+        log(
+            f"NLA clip ready: {label} ({action.frame_range[1] - action.frame_range[0]:.1f} frames), "
+            f"slot={getattr(slot, 'identifier', None)}"
+        )
 
     bpy.ops.object.select_all(action="DESELECT")
     for obj in base_objects:
@@ -610,7 +1001,10 @@ def main():
         "export_jpeg_quality": 88,
         "export_cameras": False,
         "export_lights": False,
-        "export_apply": True,
+        # Keep the 0.01 FBX armature transform on the Armature node.
+        # Applying it to both the skinned vertices and the parent node makes
+        # the visible OBJ skin 100x too small while the bones stay full-size.
+        "export_apply": False,
     }
     export_options = {
         key: value for key, value in requested_export.items()
@@ -619,11 +1013,60 @@ def main():
     log(f"Blender glTF exporter options: {sorted(export_options)}")
     exporter(**export_options)
 
-    gltf = read_glb_json(OUTPUT)
+    compensate_glb_armature_scale_on_positions(OUTPUT)
+    gltf, _binary = read_glb_chunks(OUTPUT)
     animation_names = [item.get("name", "") for item in gltf.get("animations", [])]
     log(f"GLB exported: {OUTPUT.stat().st_size:,} bytes")
     log(f"GLB bones/skins={len(gltf.get('skins', []))}, meshes={len(gltf.get('meshes', []))}")
     log(f"GLB animations ({len(animation_names)}): {animation_names}")
+    validate_glb_animations(OUTPUT, gltf)
+
+    # The character must ship with the original Meshy albedo embedded in this
+    # GLB. A PNG/JPEG merely sitting next to the Blender sources is not enough.
+    images = gltf.get("images", [])
+    textures = gltf.get("textures", [])
+    materials = gltf.get("materials", [])
+    textured_materials = [
+        material for material in materials
+        if material.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index") is not None
+    ]
+    if not images or not textures or not textured_materials:
+        raise RuntimeError(
+            "Kiko GLB has no embedded Meshy base-colour texture: "
+            f"images={len(images)}, textures={len(textures)}, textured_materials={len(textured_materials)}"
+        )
+    for image in images:
+        view_index = image.get("bufferView")
+        if view_index is None:
+            raise RuntimeError(f"Kiko texture {image.get('name', '<unnamed>')} is not embedded in the GLB")
+        if gltf["bufferViews"][view_index].get("byteLength", 0) <= 1024:
+            raise RuntimeError(f"Kiko texture {image.get('name', '<unnamed>')} is empty or truncated")
+    for mesh in gltf.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            if "TEXCOORD_0" not in primitive.get("attributes", {}):
+                raise RuntimeError("Kiko skinned mesh has no TEXCOORD_0; the Meshy texture cannot map to the OBJ")
+
+    position_spans = []
+    for mesh in gltf.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            position_accessor = gltf["accessors"][primitive["attributes"]["POSITION"]]
+            minimum = position_accessor.get("min")
+            maximum = position_accessor.get("max")
+            if minimum and maximum:
+                spans = [maximum[i] - minimum[i] for i in range(3)]
+                position_spans.append(max(spans))
+    largest_mesh_span = max(position_spans, default=0.0)
+    if largest_mesh_span < 1.0:
+        raise RuntimeError(
+            f"Kiko visible OBJ geometry is too small in GLB ({largest_mesh_span:.5f} local units); "
+            "refusing to publish an invisible character"
+        )
+
+    log(
+        f"GLB texture verified: embedded images={len(images)}, "
+        f"textures={len(textures)}, textured materials={len(textured_materials)}, "
+        f"largest OBJ span={largest_mesh_span:.3f}"
+    )
 
     normalized = [name.lower() for name in animation_names]
     required = [
@@ -651,4 +1094,7 @@ if __name__ == "__main__":
         main()
     except Exception as exc:
         log(f"FATAL: {exc}")
-        raise
+        # Blender background mode can report a Python traceback without
+        # reliably propagating a failing process status in all runner builds.
+        # Exit explicitly so GitHub Actions cannot publish a bad/static GLB.
+        sys.exit(1)

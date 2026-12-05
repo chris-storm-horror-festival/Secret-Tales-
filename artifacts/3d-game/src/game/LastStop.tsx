@@ -492,6 +492,158 @@ function PauseMenu({
   );
 }
 
+
+function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
+  const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit">("psx-enter");
+  const [soundStartedUi, setSoundStartedUi] = useState(false);
+  const playSoundRef = useRef<(() => void) | null>(null);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  useEffect(() => {
+    let alive = true;
+    let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
+    let soundStarted = false;
+    let soundAttempting = false;
+    const mp3Url = gameAsset("/audio/psx1-boot-ident.mp3");
+    const wavUrl = gameAsset("/audio/psx1-boot-ident.wav");
+    const sound = new Audio(mp3Url);
+    let usingWavFallback = false;
+    sound.preload = "auto";
+    sound.volume = 1;
+    sound.addEventListener("error", () => {
+      // If the browser cannot decode the MP3, try the normalized PCM WAV.
+      if (alive && !usingWavFallback) {
+        usingWavFallback = true;
+        sound.src = wavUrl;
+        sound.load();
+      }
+    });
+    sound.load();
+
+    const playBootSound = (fromUserGesture = false) => {
+      if (!alive || (activeStage !== "psx-enter" && activeStage !== "psx-exit") || soundStarted) return;
+      // A user gesture must be allowed to retry even while an autoplay
+      // rejection is still settling.
+      if (soundAttempting && !fromUserGesture) return;
+      if (fromUserGesture && soundAttempting) {
+        sound.pause();
+        soundAttempting = false;
+      }
+      soundAttempting = true;
+      try {
+        sound.currentTime = 0;
+      } catch {
+        // The browser may not have loaded metadata yet; play() can still queue.
+      }
+      const attempt = sound.play();
+      if (attempt && typeof attempt.then === "function") {
+        attempt.then(() => {
+          soundStarted = true;
+          soundAttempting = false;
+          if (alive) setSoundStartedUi(true);
+        }).catch(() => {
+          soundAttempting = false;
+          // Audible autoplay is restricted by some browsers. The same sound
+          // is retried synchronously on the first click, tap or key press.
+          if (alive) setSoundStartedUi(false);
+        });
+      } else {
+        soundStarted = true;
+        soundAttempting = false;
+      }
+    };
+
+    const unlockDuringBoot = () => playBootSound(true);
+    playSoundRef.current = unlockDuringBoot;
+    window.addEventListener("keydown", unlockDuringBoot, true);
+
+    const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+    const run = async () => {
+      // Attempt immediately; browsers that block audible autoplay expose a
+      // small click/tap/key hint while the PSX logo is still on screen.
+      window.setTimeout(playBootSound, 120);
+
+      await wait(3550);
+      if (!alive) return;
+      activeStage = "psx-exit";
+      setStage("psx-exit");
+
+      // Let the complete exit animation finish, then show a clean white card
+      // before NEXA enters. This prevents the two logo layers from overlapping.
+      await wait(2150);
+      if (!alive) return;
+      activeStage = "nexa-blank";
+      setStage("nexa-blank");
+      await wait(360);
+      if (!alive) return;
+
+      activeStage = "nexa-enter";
+      setStage("nexa-enter");
+      await wait(3550);
+      if (!alive) return;
+      activeStage = "nexa-exit";
+      setStage("nexa-exit");
+      await wait(2150);
+      if (!alive) return;
+
+      sound.pause();
+      onCompleteRef.current();
+    };
+
+    void run();
+    return () => {
+      alive = false;
+      sound.pause();
+      sound.removeAttribute("src");
+      sound.load();
+      playSoundRef.current = null;
+      window.removeEventListener("keydown", unlockDuringBoot, true);
+    };
+  }, []);
+
+  const psxVisible = stage === "psx-enter" || stage === "psx-exit";
+  const nexaVisible = stage === "nexa-enter" || stage === "nexa-exit";
+  return (
+    <div className="brand-boot-overlay" aria-label="Secret Tales – PSX 1 und NEXA">
+      {psxVisible ? (
+        <div className={`brand-boot-stage brand-boot-psx ${stage === "psx-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
+          <img
+            src={gameAsset("/images/psx1-play-system-1.webp")}
+            alt="PSX 1 – Play System 1"
+            className="brand-boot-logo brand-boot-logo-psx"
+            draggable={false}
+          />
+          {!soundStartedUi && psxVisible ? (
+            <button
+              type="button"
+              className="brand-boot-sound-hint"
+              onClick={() => playSoundRef.current?.()}
+              aria-label="Boot-Sound starten"
+            >
+              SOUND STARTEN
+            </button>
+          ) : null}
+        </div>
+      ) : nexaVisible ? (
+        <div className={`brand-boot-stage brand-boot-nexa ${stage === "nexa-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
+          <img
+            src={gameAsset("/images/nexa-nostalgic-entertainment.webp")}
+            alt="NEXA Nostalgic Entertainment"
+            className="brand-boot-logo brand-boot-logo-nexa"
+            draggable={false}
+          />
+        </div>
+      ) : (
+        <div className="brand-boot-stage brand-boot-nexa" aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+
 function BootScreen({
   gate,
   progress,
@@ -500,7 +652,7 @@ function BootScreen({
   onIntroEnd,
   onPress,
 }: {
-  gate: "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
+  gate: "brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu";
   progress: number;
   label: string;
   error: string | null;
@@ -574,7 +726,7 @@ function BootScreen({
     };
   }, [gate, onPress]);
 
-  if (gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
+  if (gate === "brand" || gate === "menu" || gate === "shelf" || gate === "select" || gate === "chapter") return null;
 
   return (
     <div className={`absolute inset-0 z-[80] ${gate === "intro" ? "bg-white" : "bg-black"} text-[#efe6d6]`}>
@@ -629,7 +781,7 @@ export function LastStop() {
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("intro");
+  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("brand");
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
@@ -765,7 +917,9 @@ export function LastStop() {
         data = assembled.buffer;
       } else {
         const response = await fetch(gameAsset(path), {
-          cache: "force-cache",
+          // Kiko is replaced in-place on GitHub Pages; bypass Safari's old
+          // cached GLB so the embedded Meshy image and corrected mesh arrive.
+          cache: path === "/models/kiko-v5.glb" ? "no-store" : "force-cache",
           signal: loadAbort.signal,
         });
         if (!response.ok) throw new Error(`Datei fehlt oder nicht erreichbar (${response.status}): ${path}`);
@@ -1156,6 +1310,7 @@ export function LastStop() {
   return (
     <main className="relative flex h-svh w-full items-center justify-center overflow-hidden bg-black text-paper">
       <div className="game-stage relative overflow-hidden bg-asphalt">
+      {gate === "brand" ? <BrandBootSequence onComplete={() => setGate("intro")} /> : null}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]"

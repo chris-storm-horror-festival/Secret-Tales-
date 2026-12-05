@@ -10,9 +10,6 @@ export type Actor = {
   teeth: THREE.Group;
   spare: THREE.Group;
   body?: THREE.Object3D;
-  groundOffset?: THREE.Group;
-  groundFeet?: [THREE.Bone, THREE.Bone];
-  groundSoleOffset?: number;
   rig?: MariusRig;
   mixer?: THREE.AnimationMixer;
   actions?: Record<string, THREE.AnimationAction>;
@@ -413,39 +410,25 @@ function playGait(actor: Actor, name: string, scale: number) {
   const actions = actor.actions;
   if (!actions) return;
   const token = `${name}@${scale}`;
-  if (actor.clip === token) return;
   const next = actions[name];
   if (!next) return;
   const previous = actor.clip?.split("@")[0];
-  if (previous && previous !== name && actions[previous]) actions[previous].fadeOut(0.12);
-  if (previous !== name) {
-    next.reset();
-    next.fadeIn(0.12);
-    next.play();
+  if (actor.clip === token && next.isRunning()) return;
+
+  if (previous && previous !== name && actions[previous]) {
+    actions[previous].fadeOut(0.08);
   }
-  next.timeScale = scale;
+  next.enabled = true;
+  next.paused = false;
+  next.setLoop(THREE.LoopRepeat, Infinity);
+  next.clampWhenFinished = false;
+  next.reset();
+  next.setEffectiveWeight(1);
+  next.setEffectiveTimeScale(scale);
+  next.fadeIn(0.08);
+  next.play();
   actor.clip = token;
   actor.clipScale = scale;
-}
-
-function alignKikoFootBonesToGround(actor: Actor) {
-  const offsetGroup = actor.groundOffset;
-  const feet = actor.groundFeet;
-  if (!offsetGroup || !feet || actor.groundSoleOffset === undefined) return;
-
-  // Read only the two animated foot joints. The animated GLB lives inside a
-  // separate holder group, so this ground correction never edits transforms
-  // controlled by the AnimationMixer.
-  actor.root.updateWorldMatrix(true, true);
-  const leftWorld = feet[0].getWorldPosition(new THREE.Vector3());
-  const rightWorld = feet[1].getWorldPosition(new THREE.Vector3());
-  const leftLocal = actor.root.worldToLocal(leftWorld);
-  const rightLocal = actor.root.worldToLocal(rightWorld);
-  const lowestFootJoint = Math.min(leftLocal.y, rightLocal.y);
-  const targetSoleY = lowestFootJoint + actor.groundSoleOffset;
-  if (!Number.isFinite(targetSoleY)) return;
-  offsetGroup.position.y = -targetSoleY;
-  actor.root.updateWorldMatrix(true, true);
 }
 
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
@@ -454,7 +437,6 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
       if (actor.actions.die) playOnce(actor, "die");
       else if (actor.actions.idle) playGait(actor, "idle", 1);
       if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-      alignKikoFootBonesToGround(actor);
       return;
     }
 
@@ -487,7 +469,6 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
     if (name === "shove") playOnce(actor, "shove");
     else if (actor.actions[name]) playGait(actor, name, 1);
     if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-    alignKikoFootBonesToGround(actor);
     return;
   }
   if (gait === "shove") {
@@ -519,19 +500,72 @@ function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
     if (skinned.isSkinnedMesh) skinned.skeleton.update();
   });
 
-  const bounds = new THREE.Box3();
-  const point = new THREE.Vector3();
-  let boneCount = 0;
+  const bones: THREE.Bone[] = [];
   model.traverse((object) => {
     const bone = object as THREE.Bone;
-    if (!bone.isBone) return;
-    bone.getWorldPosition(point);
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return;
-    bounds.expandByPoint(point);
-    boneCount += 1;
+    if (bone.isBone) bones.push(bone);
+  });
+  if (bones.length < 2) return new THREE.Box3();
+
+  // In this GLB the Armature node carries the Blender Z-up -> glTF Y-up
+  // rotation AND a 0.01 object scale. Measuring bone world positions directly
+  // therefore reports only ~0.018 m, even though the rig is full size.
+  // Measure bone origins in the top-level bone-container's local coordinates,
+  // then restore the outer model scale and remap that container's up axis to
+  // game Y. The skinned mesh and its texture are not modified.
+  // Use the actual top of the joint hierarchy (Hips), then its non-bone
+  // parent (Armature). Do not use the first bone in GLB node order: that is
+  // often a finger/head tip and would produce the wrong inverse transform.
+  const rootBone = bones.find((bone) => !(bone.parent as THREE.Bone | null)?.isBone);
+  const boneContainer: THREE.Object3D = rootBone?.parent ?? model;
+
+  boneContainer.updateWorldMatrix(true, false);
+  const inverseContainer = boneContainer.matrixWorld.clone().invert();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const localAxes = [
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+  ];
+  let upAxis = 1;
+  let upAlignment = -1;
+  let upSign = 1;
+  localAxes.forEach((axis, index) => {
+    axis.transformDirection(boneContainer.matrixWorld);
+    const alignment = Math.abs(axis.dot(worldUp));
+    if (alignment > upAlignment) {
+      upAlignment = alignment;
+      upAxis = index;
+      upSign = Math.sign(axis.dot(worldUp)) || 1;
+    }
   });
 
-  return boneCount > 1 ? bounds : new THREE.Box3();
+  const horizontalAxes = [0, 1, 2].filter((index) => index !== upAxis);
+  const outerScale = model.getWorldScale(new THREE.Vector3());
+  const scaleForAxis = [outerScale.x, outerScale.y, outerScale.z];
+  const bounds = new THREE.Box3();
+  const worldPoint = new THREE.Vector3();
+  const localPoint = new THREE.Vector3();
+
+  for (const bone of bones) {
+    bone.getWorldPosition(worldPoint);
+    localPoint.copy(worldPoint).applyMatrix4(inverseContainer);
+    const values = [localPoint.x, localPoint.y, localPoint.z];
+    const normalizedPoint = new THREE.Vector3(
+      values[horizontalAxes[0]] * scaleForAxis[horizontalAxes[0]],
+      values[upAxis] * upSign * scaleForAxis[upAxis],
+      values[horizontalAxes[1]] * scaleForAxis[horizontalAxes[1]],
+    );
+    if (
+      Number.isFinite(normalizedPoint.x) &&
+      Number.isFinite(normalizedPoint.y) &&
+      Number.isFinite(normalizedPoint.z)
+    ) {
+      bounds.expandByPoint(normalizedPoint);
+    }
+  }
+
+  return bounds;
 }
 
 function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
@@ -559,10 +593,17 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
   // the Armature node. Do not rotate the GLB scene a second time here.
   model.updateWorldMatrix(true, true);
-  const sourceRigBounds = getKikoRigBounds(model);
-  const sourceRigSize = sourceRigBounds.getSize(new THREE.Vector3());
-  const measuredHeight = sourceRigSize.y;
-  const height = Number.isFinite(measuredHeight) && measuredHeight > 0.001 ? measuredHeight : 1.8;
+  // Fit from the actual skinned OBJ surface. The source FBX has a 0.01
+  // armature/object unit scale, so bone bounds alone can hide a mesh that was
+  // accidentally shrunk during OBJ weight transfer.
+  const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
+  const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.25) {
+    throw new Error(
+      `Kikos originales OBJ-Mesh ist zu klein oder fehlt (Höhe: ${measuredHeight.toFixed(5)} m).`
+    );
+  }
+  const height = measuredHeight;
 
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
@@ -587,10 +628,50 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     : 2.2;
   model.scale.setScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
-  // Align the rendered skin—not the skeleton's lowest bone—to the floor.
-  // Mixamo rigs can keep the foot bones above the actual sole vertices, which
-  // made Kiko visibly hover when we used the rig bounds here.
-  const fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+
+  // Verify the actual world-space bone height after applying the scale.
+  // This catches a bad nested GLB scale before an invisible/tiny player is
+  // allowed into the scene.
+  let fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+  let fittedMeshHeight = fittedMeshBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(fittedMeshHeight) || fittedMeshHeight < 1.0) {
+    throw new Error(
+      `Kikos sichtbares OBJ-Mesh ist nach der Skalierung zu klein (Höhe: ${fittedMeshHeight.toFixed(3)} m).`
+    );
+  }
+  if (Math.abs(fittedMeshHeight - fittedHeight) > 0.02) {
+    model.scale.multiplyScalar(fittedHeight / fittedMeshHeight);
+    model.updateWorldMatrix(true, true);
+    fittedMeshBounds = getKikoSkinnedMeshBounds(model);
+    fittedMeshHeight = fittedMeshBounds.getSize(new THREE.Vector3()).y;
+  }
+  if (!Number.isFinite(fittedMeshHeight) || fittedMeshHeight < 1.0) {
+    throw new Error(
+      `Kikos endgültiges OBJ-Mesh ist nicht sichtbar oder zu klein (gemessen: ${fittedMeshHeight.toFixed(2)} m).`
+    );
+  }
+  // The OBJ surface is slightly shorter than the Mixamo bone envelope
+  // (2.08 m mesh versus 2.20 m target). This is a valid mesh/rig difference,
+  // not a load failure. Keep the measured shoe bounds for floor alignment.
+  if (Math.abs(fittedMeshHeight - fittedHeight) > 0.05) {
+    console.warn("[KIKO] Visible mesh differs from mannequin target; keeping measured mesh size", {
+      targetHeight: Number(fittedHeight.toFixed(3)),
+      visibleMeshHeight: Number(fittedMeshHeight.toFixed(3)),
+    });
+  }
+  const fittedRigBounds = getKikoRigBounds(model);
+  const fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
+  if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 1.0) {
+    throw new Error(`Kikos Mixamo-Skelett ist nach der normalisierten Rig-Messung zu klein (Höhe: ${fittedRigHeight.toFixed(3)} m).`);
+  }
+  console.info("[KIKO] Final fitted visible mesh", {
+    sourceMeshHeight: Number(height.toFixed(5)),
+    modelScale: Number(model.scale.x.toFixed(3)),
+    finalMeshHeight: Number(fittedMeshHeight.toFixed(3)),
+    rigHeight: Number(fittedRigHeight.toFixed(3)),
+  });
+
+  // Align the actual shoe/mesh surface, not the shortened bone envelope.
   if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
     model.position.y -= fittedMeshBounds.min.y;
   }
@@ -603,11 +684,17 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
 
+    if (!mesh.geometry.hasAttribute("uv")) {
+      throw new Error("Kikos originales OBJ hat keine UV-Koordinaten; Textur kann nicht dargestellt werden.");
+    }
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const gameMaterials = sourceMaterials.map((source) => {
       const gltfMaterial = source as THREE.MeshStandardMaterial;
+      if (!gltfMaterial.map) {
+        throw new Error(`Kikos GLB-Material "${gltfMaterial.name || "unnamed"}" enthält keine eingebettete Meshy-Textur.`);
+      }
       const material = new THREE.MeshLambertMaterial({
-        map: gltfMaterial.map ?? null,
+        map: gltfMaterial.map,
         color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
         vertexColors: mesh.geometry.hasAttribute("color"),
         flatShading: true,
@@ -630,6 +717,18 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       return material;
     });
     mesh.material = Array.isArray(mesh.material) ? gameMaterials : gameMaterials[0];
+  });
+
+  console.info("[KIKO] Embedded OBJ texture verified", {
+    texturedSkinnedMeshes: (() => {
+      let count = 0;
+      model.traverse((object) => {
+        const mesh = object as THREE.SkinnedMesh;
+        if (mesh.isSkinnedMesh && mesh.material) count += 1;
+      });
+      return count;
+    })(),
+    animations: [...mapped.keys()],
   });
 
   kikoTemplate = model;
@@ -687,74 +786,44 @@ function makeKiko(): Actor {
   }
 
   const root = new THREE.Group();
-  const groundOffset = new THREE.Group();
-  groundOffset.name = "Kiko Animated Ground Offset";
-  groundOffset.add(body);
-  root.add(groundOffset);
+  root.add(body);
   const mixer = new THREE.AnimationMixer(body);
   const actions: Record<string, THREE.AnimationAction> = {};
   for (const clip of kikoClips) {
     const key = kikoActionKey(clip.name);
     if (!key) continue;
-    actions[key] = mixer.clipAction(clip);
-    if (key === "die") {
-      actions[key].setLoop(THREE.LoopOnce, 1);
-      actions[key].clampWhenFinished = true;
-    }
-  }
-
-  // All non-death locomotion clips loop; specifically keep the injured phone
-  // idle playing continuously while the call dialogue is open.
-  for (const [name, action] of Object.entries(actions)) {
-    if (name === "die") continue;
-    action.setLoop(THREE.LoopRepeat, Infinity);
+    const action = mixer.clipAction(clip);
+    action.enabled = true;
     action.clampWhenFinished = false;
+    action.setLoop(key === "die" ? THREE.LoopOnce : THREE.LoopRepeat, key === "die" ? 1 : Infinity);
+    if (key === "die") action.clampWhenFinished = true;
+    actions[key] = action;
   }
-  const initialAction = actions.idle ?? actions.walk ?? actions.run;
-  initialAction?.reset().play();
-  mixer.update(0);
 
-  // Find the actual Mixamo foot joints once. Their small joint-to-sole offset
-  // is sampled from the original textured shoe mesh, then reused at runtime.
-  const bones: THREE.Bone[] = [];
-  body.traverse((object) => {
-    const bone = object as THREE.Bone;
-    if (bone.isBone) bones.push(bone);
-  });
-  const normalizeBoneName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const leftFoot = bones.find((bone) => /leftfoot/.test(normalizeBoneName(bone.name)));
-  const rightFoot = bones.find((bone) => /rightfoot/.test(normalizeBoneName(bone.name)));
-  let groundFeet: [THREE.Bone, THREE.Bone] | undefined;
-  let groundSoleOffset: number | undefined;
-  if (leftFoot && rightFoot) {
-    root.updateWorldMatrix(true, true);
-    const skinBounds = getKikoSkinnedMeshBounds(body);
-    const leftLocal = root.worldToLocal(leftFoot.getWorldPosition(new THREE.Vector3()));
-    const rightLocal = root.worldToLocal(rightFoot.getWorldPosition(new THREE.Vector3()));
-    const lowestJoint = Math.min(leftLocal.y, rightLocal.y);
-    if (!skinBounds.isEmpty() && Number.isFinite(skinBounds.min.y) && Number.isFinite(lowestJoint)) {
-      groundFeet = [leftFoot, rightFoot];
-      groundSoleOffset = skinBounds.min.y - lowestJoint;
-      groundOffset.position.y = -skinBounds.min.y;
-      root.updateWorldMatrix(true, true);
-    }
-  } else {
-    console.warn("[KIKO] Mixamo LeftFoot/RightFoot bones not found; keeping authored GLB floor position.");
+  const initialName = actions.idle ? "idle" : actions.walk ? "walk" : "run";
+  const initialAction = actions[initialName];
+  if (initialAction) {
+    initialAction.reset();
+    initialAction.enabled = true;
+    initialAction.paused = false;
+    initialAction.setEffectiveWeight(1);
+    initialAction.setEffectiveTimeScale(1);
+    initialAction.play();
   }
+  mixer.update(0);
 
   const empty = () => new THREE.Group();
   return {
     root,
     body,
-    groundOffset: groundFeet ? groundOffset : undefined,
-    groundFeet,
-    groundSoleOffset,
     arms: [empty(), empty()],
     legs: [empty(), empty()],
     teeth: empty(),
     spare: empty(),
     mixer,
     actions,
+    clip: initialAction ? `${initialName}@1` : undefined,
+    clipScale: 1,
   };
 }
 
