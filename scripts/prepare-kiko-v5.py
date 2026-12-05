@@ -721,6 +721,13 @@ def prepare_textures(base_objects) -> None:
         image.file_format = "JPEG"
         image.save(quality=88)
         image.pack()
+        # Also publish the albedo as a direct, non-hidden browser asset. The
+        # game explicitly loads this file and assigns it to the Kiko material;
+        # the GLB keeps its embedded copy as a safe fallback.
+        if index == 1:
+            browser_texture = MODEL_DIR / "kiko-v5-albedo.jpg"
+            browser_texture.write_bytes(Path(image.filepath_raw).read_bytes())
+            log(f"Published standalone Kiko albedo texture: {browser_texture}")
         log(
             f"texture {image.name}: {width}x{height} -> "
             f"{image.size[0]}x{image.size[1]} JPEG quality=88"
