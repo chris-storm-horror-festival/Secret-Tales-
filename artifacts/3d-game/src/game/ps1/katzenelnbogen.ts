@@ -332,15 +332,10 @@ export function prepareKatzenelnbogen(root: THREE.Group, options: MapPreparation
       if (Number.isFinite(guideHeight) && guideHeight >= 1.8 && guideHeight <= 3.0) {
         characterHeight = guideHeight;
       }
-      const floor = root.getObjectByName("Boden (Boden Kollision Betrettbar)") as THREE.Mesh | null;
-      if (floor) {
-        floor.updateWorldMatrix(true, false);
-        const floorBounds = new THREE.Box3().setFromObject(floor);
-        const offset = guideBounds.min.y - floorBounds.max.y;
-        if (Number.isFinite(offset) && offset > 0 && offset <= 0.5) {
-          characterOffsetY = offset;
-        }
-      }
+      // Kiko's original OBJ skin is now aligned to its own sole vertices
+      // during installKikoCharacter(). Do not add the old mannequin/floor
+      // guide offset on top, otherwise the new model floats above the terrain.
+      characterOffsetY = 0;
     }
     // This is a placement guide, not a second visible character in the game.
     kikoGuide.visible = false;
