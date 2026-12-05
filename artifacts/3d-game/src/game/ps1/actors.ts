@@ -425,36 +425,12 @@ function playGait(actor: Actor, name: string, scale: number) {
   actor.clipScale = scale;
 }
 
-function alignKikoSkinToGround(actor: Actor) {
-  if (!actor.body?.parent) return;
-
-  // Measure the animated skin after the mixer update, not the static rest pose.
-  // This keeps at least the supporting shoe exactly on the player's ground
-  // plane while the walk/run/turn clips change the foot positions.
-  actor.root.updateWorldMatrix(true, false);
-  const bounds = getKikoSkinnedMeshBounds(actor.body);
-  if (bounds.isEmpty() || !Number.isFinite(bounds.min.y)) return;
-
-  const rootWorldY = new THREE.Vector3().setFromMatrixPosition(actor.root.matrixWorld).y;
-  const correctionWorldY = rootWorldY - bounds.min.y;
-  if (!Number.isFinite(correctionWorldY) || Math.abs(correctionWorldY) < 0.0005) return;
-
-  const parent = actor.body.parent;
-  parent.updateWorldMatrix(true, false);
-  const inverseParent = parent.matrixWorld.clone().invert();
-  const localOrigin = new THREE.Vector3(0, 0, 0).applyMatrix4(inverseParent);
-  const localTarget = new THREE.Vector3(0, correctionWorldY, 0).applyMatrix4(inverseParent);
-  actor.body.position.add(localTarget.sub(localOrigin));
-  actor.root.updateWorldMatrix(true, true);
-}
-
 export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
   if (actor.mixer && actor.actions) {
     if (gait === "die") {
       if (actor.actions.die) playOnce(actor, "die");
       else if (actor.actions.idle) playGait(actor, "idle", 1);
       if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-      alignKikoSkinToGround(actor);
       return;
     }
 
@@ -487,7 +463,6 @@ export function stepMarius(actor: Actor, gait: Gait, dt: number, life = 100) {
     if (name === "shove") playOnce(actor, "shove");
     else if (actor.actions[name]) playGait(actor, name, 1);
     if (dt > 0) actor.mixer.update(Math.min(dt, 0.05));
-    alignKikoSkinToGround(actor);
     return;
   }
   if (gait === "shove") {
