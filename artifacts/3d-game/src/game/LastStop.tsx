@@ -1311,7 +1311,7 @@ export function LastStop() {
         />
       ) : null}
 
-      <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
+      <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" || snap.phase === "dying" || snap.phase === "death" ? "hidden" : ""}`}>
         {loadedMap === "katzenelnbogen" || loadedMap === "epilog" ? (
           <Life life={snap.life} />
         ) : (
@@ -1751,25 +1751,40 @@ function End({ snap, onAgain, onStop }: { snap: Snapshot; onAgain: () => void; o
   const dead = snap.phase === "death";
   if (dead) {
     return (
-      <section className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black px-6 text-center">
-        <p className="font-display text-sm font-bold tracking-[0.4em] text-blood">GAME OVER</p>
-        <h2 className="mt-3 font-display text-4xl font-bold tracking-widest text-paper">Marius ist tot.</h2>
-        <p className="mt-4 max-w-md text-base text-[#d7cbb8]">Bei 0% ist Schluss. Die Straße hat ihn geholt.</p>
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={onAgain}
-            className="h-12 bg-amber px-6 font-display text-lg font-bold tracking-widest text-amber-ink"
-          >
-            Neu starten
-          </button>
-          <button
-            type="button"
-            onClick={onStop}
-            className="h-12 border border-line bg-counter px-6 font-display text-lg tracking-widest text-paper"
-          >
-            Menü
-          </button>
+      <section className="absolute inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#190204] px-6 text-center">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0"
+          style={{ background: "radial-gradient(ellipse at center, rgba(174, 0, 14, 0.82) 0%, rgba(73, 0, 8, 0.96) 58%, #080102 100%)" }}
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 opacity-30"
+          style={{ backgroundImage: "repeating-linear-gradient(0deg, transparent 0 3px, rgba(0,0,0,.42) 4px 5px)" }}
+        />
+        <div className="absolute inset-x-0 top-0 h-px bg-[#ff3948]/70 shadow-[0_0_24px_8px_rgba(210,0,20,.18)]" />
+        <div className="relative z-10 flex flex-col items-center">
+          <p className="font-display text-xs font-bold tracking-[0.55em] text-[#ff7a83]">SECRET TALES · SIGNAL VERLOREN</p>
+          <h2 className="mt-5 max-w-3xl font-display text-4xl font-black uppercase tracking-[0.12em] text-[#fff0f0] [text-shadow:0_3px_0_#6b0009,0_0_28px_rgba(255,0,28,.55)] sm:text-6xl">
+            Du bist gestorben
+          </h2>
+          <p className="mt-5 font-display text-xs tracking-[0.38em] text-[#ffb2b7]">DIE NACHT IST VORBEI</p>
+          <div className="mt-10 flex w-full max-w-sm flex-col gap-3">
+            <button
+              type="button"
+              onClick={onAgain}
+              className="h-14 border border-[#ff9098] bg-[#c00d20] px-7 font-display text-lg font-bold tracking-[0.28em] text-white shadow-[0_0_28px_rgba(205,0,25,.35)] transition-colors hover:bg-[#e21a30]"
+            >
+              NEU STARTEN
+            </button>
+            <button
+              type="button"
+              onClick={onStop}
+              className="h-12 border border-[#ef737d]/50 bg-black/25 px-7 font-display text-sm tracking-[0.28em] text-[#ffe0e2] transition-colors hover:bg-black/50"
+            >
+              ZUM MENÜ
+            </button>
+          </div>
         </div>
       </section>
     );
