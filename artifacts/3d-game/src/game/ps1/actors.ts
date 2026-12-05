@@ -1009,6 +1009,32 @@ function makeKiko(): Actor {
   }
   mixer.update(0);
 
+  // The original OBJ was floor-aligned in bind/rest pose. The first Idle
+  // sample can lift the feet slightly, so align the actual animated SkinnedMesh
+  // once more after the initial action has been evaluated. The engine can then
+  // place the actor root directly on its ground height without a floating gap.
+  body.updateWorldMatrix(true, true);
+  const idleBounds = getKikoDeformedMeshBounds(body);
+  const idleFootY = idleBounds.min.y;
+  if (!Number.isFinite(idleFootY) || idleBounds.isEmpty() || Math.abs(idleFootY) > 0.6) {
+    throw new Error(
+      `Kikos Idle-Pose hat keine gültige Fußhöhe (Unterkante: ${idleFootY.toFixed(3)} m).`
+    );
+  }
+  body.position.y -= idleFootY;
+  body.updateWorldMatrix(true, true);
+  const groundedIdleBounds = getKikoDeformedMeshBounds(body);
+  const groundedIdleFootY = groundedIdleBounds.min.y;
+  if (!Number.isFinite(groundedIdleFootY) || Math.abs(groundedIdleFootY) > 0.015) {
+    throw new Error(
+      `Kikos Idle-Pose konnte nicht auf Bodenhöhe ausgerichtet werden (Fußhöhe: ${groundedIdleFootY.toFixed(3)} m).`
+    );
+  }
+  console.info("[KIKO] Animated idle feet grounded", {
+    correction: Number((-idleFootY).toFixed(4)),
+    finalFootY: Number(groundedIdleFootY.toFixed(4)),
+  });
+
   const empty = () => new THREE.Group();
   return {
     root,
