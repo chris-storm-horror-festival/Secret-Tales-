@@ -211,9 +211,7 @@ def prepare_textures(base_objects) -> None:
             image.scale(max(1, round(width * scale)), max(1, round(height * scale)))
         image.filepath_raw = str(temp_dir / f"kiko-v5-albedo-{index:02d}.jpg")
         image.file_format = "JPEG"
-        bpy.context.scene.render.image_settings.file_format = "JPEG"
-        bpy.context.scene.render.image_settings.quality = 88
-        image.save()
+        image.save(quality=88)
         image.pack()
         log(
             f"texture {image.name}: {width}x{height} -> "
