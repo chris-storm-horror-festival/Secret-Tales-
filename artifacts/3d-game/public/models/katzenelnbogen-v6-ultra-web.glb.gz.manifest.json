@@ -1,0 +1,20 @@
+{
+  "version": 6,
+  "source": "Katzenelnbogen_v6_ULTRA_WEB.glb",
+  "originalBytes": 111443060,
+  "compressedBytes": 84252937,
+  "chunkBytes": 16777216,
+  "parts": [
+    16777216,
+    16777216,
+    16777216,
+    16777216,
+    16777216,
+    366857
+  ],
+  "spawnNodes": [
+    "SPawn Marius"
+  ],
+  "nodeCount": 245,
+  "meshCount": 119
+}\n

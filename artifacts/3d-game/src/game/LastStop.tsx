@@ -849,10 +849,22 @@ export function LastStop() {
       const isGzipAsset = path.toLowerCase().endsWith(".gz");
       let data: ArrayBuffer;
 
-      // GitHub Pages may fail to serve the single large .gz map reliably.
-      // Fetch five smaller static pieces and reassemble the original gzip stream.
-      if (path === "/models/katzenelnbogen-v5-optimized.glb.gz") {
-        const partLengths = [18_874_368, 18_874_368, 18_874_368, 18_874_368, 12_660_554];
+      // GitHub Pages serves the V6 map as small static pieces; the manifest records their exact byte lengths.
+      if (path === "/models/katzenelnbogen-v6-ultra-web.glb.gz") {
+        const manifestPath = `${path}.manifest.json`;
+        const manifestResponse = await fetch(gameAsset(manifestPath), {
+          cache: "force-cache",
+          signal: loadAbort.signal,
+        });
+        if (!manifestResponse.ok) {
+          throw new Error(`Kartenmanifest fehlt oder nicht erreichbar (${manifestResponse.status}): ${manifestPath}`);
+        }
+        const manifest = await manifestResponse.json() as { parts?: number[] };
+        const partLengths = manifest.parts ?? [];
+        if (!Array.isArray(partLengths) || partLengths.length === 0 ||
+          partLengths.some((size) => !Number.isSafeInteger(size) || size <= 0)) {
+          throw new Error("Das V6-Kartenmanifest enthält keine gültigen Kartenteile.");
+        }
         const totalBytes = partLengths.reduce((sum, size) => sum + size, 0);
         const assembled = new Uint8Array(totalBytes);
         let received = 0;
@@ -945,7 +957,7 @@ export function LastStop() {
             .pipeThrough(new DecompressionStream("gzip"));
           data = await new Response(decompressed).arrayBuffer();
         } else if (!isGlb) {
-          throw new Error("Die V5-Datei ist weder eine gültige GZIP-Datei noch ein GLB.");
+          throw new Error("Die Kartendatei ist weder eine gültige GZIP-Datei noch ein GLB.");
         }
       }
 
@@ -982,10 +994,10 @@ export function LastStop() {
           });
         } else if (request.map === "katzenelnbogen") {
           await paint("Karte Katzenelnbogen", 6);
-          await paint("Neue Karte Katzenelnbogen V5", 6);
+          await paint("Neue Karte Katzenelnbogen V6", 6);
           const map = await loadModel(
             loader,
-            "/models/katzenelnbogen-v5-optimized.glb.gz",
+            "/models/katzenelnbogen-v6-ultra-web.glb.gz",
             8,
             42,
           );
