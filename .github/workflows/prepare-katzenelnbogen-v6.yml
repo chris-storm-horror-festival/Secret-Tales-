@@ -1,0 +1,203 @@
+name: Update Secret Tales map to Katzenelnbogen V6
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/prepare-katzenelnbogen-v6.yml
+permissions:
+  contents: write
+jobs:
+  update-map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Extract and validate V6 map, create web chunks, update loader
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import gzip, json, shutil, struct, tempfile, zipfile
+          from pathlib import Path
+
+          archive = Path("Katzenelnbogen_v6_ULTRA_WEB.zip")
+          if not archive.is_file():
+              raise SystemExit(f"Map-Archiv fehlt: {archive}")
+
+          with zipfile.ZipFile(archive) as zf:
+              candidates = [
+                  info for info in zf.infolist()
+                  if not info.is_dir() and info.filename.lower().endswith(".glb")
+              ]
+              if not candidates:
+                  raise SystemExit("Im V6-ZIP wurde keine GLB-Datei gefunden.")
+              preferred = [
+                  info for info in candidates
+                  if "katzenelnbogen" in info.filename.lower()
+                  or "map" in Path(info.filename).name.lower()
+              ]
+              chosen = max(preferred or candidates, key=lambda x: x.file_size)
+              print(f"Ausgewählte Map: {chosen.filename}")
+              print(f"Unkomprimierte Größe: {chosen.file_size:,} Byte")
+              with tempfile.TemporaryDirectory() as temp_dir:
+                  source = Path(temp_dir) / "katzenelnbogen-v6.glb"
+                  with zf.open(chosen) as src, source.open("wb") as dst:
+                      shutil.copyfileobj(src, dst, 1024 * 1024)
+
+                  with source.open("rb") as f:
+                      header = f.read(12)
+                      if len(header) != 12:
+                          raise SystemExit("GLB-Datei ist zu klein.")
+                      magic, version, declared_size = struct.unpack("<4sII", header)
+                      if magic != b"glTF" or version != 2 or declared_size != source.stat().st_size:
+                          raise SystemExit("Die ausgewählte Datei hat keinen gültigen GLB-2.0-Header.")
+
+                  data = source.read_bytes()
+                  offset = 12
+                  document = None
+                  while offset + 8 <= len(data):
+                      length, kind = struct.unpack_from("<II", data, offset)
+                      end = offset + 8 + length
+                      if end > len(data):
+                          raise SystemExit("GLB enthält einen beschädigten Chunk.")
+                      if kind == 0x4E4F534A:
+                          document = json.loads(data[offset + 8:end].decode("utf-8").rstrip(" \\0"))
+                          break
+                      offset = end
+                  if not document:
+                      raise SystemExit("GLB enthält keinen gültigen JSON-Chunk.")
+
+                  nodes = document.get("nodes", [])
+                  spawn_nodes = [
+                      n.get("name", "") for n in nodes
+                      if "spawn" in n.get("name", "").lower()
+                  ]
+                  if not spawn_nodes:
+                      raise SystemExit("V6-Map hat keinen Spawn-Knoten. V5 bleibt unangetastet.")
+                  print(f"GLB geprüft: {len(nodes)} Nodes, {len(document.get('meshes', []))} Meshes")
+                  print("Spawn-Knoten:", ", ".join(spawn_nodes[:12]))
+                  print("Kiko-Hilfsmesh:", any("kiko" in n.get("name", "").lower() for n in nodes))
+
+                  models = Path("artifacts/3d-game/public/models")
+                  models.mkdir(parents=True, exist_ok=True)
+                  gzip_path = Path(temp_dir) / "katzenelnbogen-v6.glb.gz"
+                  with source.open("rb") as src, gzip_path.open("wb") as raw_dst:
+                      with gzip.GzipFile(fileobj=raw_dst, mode="wb", compresslevel=1, mtime=0) as gz:
+                          shutil.copyfileobj(src, gz, 1024 * 1024)
+
+                  virtual_name = "katzenelnbogen-v6-ultra-web.glb.gz"
+                  chunk_size = 16 * 1024 * 1024
+                  part_lengths = []
+                  with gzip_path.open("rb") as gz:
+                      index = 0
+                      while True:
+                          chunk = gz.read(chunk_size)
+                          if not chunk:
+                              break
+                          part = models / f"{virtual_name}.part{index:02d}"
+                          part.write_bytes(chunk)
+                          part_lengths.append(len(chunk))
+                          print(f"Erstellt: {part} ({len(chunk):,} Byte)")
+                          index += 1
+
+                  manifest = {
+                      "version": 6,
+                      "source": chosen.filename,
+                      "originalBytes": source.stat().st_size,
+                      "compressedBytes": gzip_path.stat().st_size,
+                      "chunkBytes": chunk_size,
+                      "parts": part_lengths,
+                      "spawnNodes": spawn_nodes,
+                      "nodeCount": len(nodes),
+                      "meshCount": len(document.get("meshes", [])),
+                  }
+                  (models / f"{virtual_name}.manifest.json").write_text(
+                      json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+                      encoding="utf-8",
+                  )
+
+          loader_path = Path("artifacts/3d-game/src/game/LastStop.tsx")
+          source_text = loader_path.read_text(encoding="utf-8")
+          old_start = "      // GitHub Pages may fail to serve the single large .gz map reliably."
+          start = source_text.find(old_start)
+          if start < 0:
+              raise SystemExit("Alter V5-Chunk-Loader wurde nicht gefunden; keine Loader-Änderung durchgeführt.")
+          end_marker = "      } else {"
+          end = source_text.find(end_marker, start)
+          if end < 0:
+              raise SystemExit("Ende des V5-Chunk-Loaders wurde nicht gefunden.")
+          replacement = """      // GitHub Pages serves the V6 map as small static pieces; the manifest records their exact byte lengths.
+                if (path === "/models/katzenelnbogen-v6-ultra-web.glb.gz") {
+                  const manifestPath = `${path}.manifest.json`;
+                  const manifestResponse = await fetch(gameAsset(manifestPath), {
+                    cache: "force-cache",
+                    signal: loadAbort.signal,
+                  });
+                  if (!manifestResponse.ok) {
+                    throw new Error(`Kartenmanifest fehlt oder nicht erreichbar (${manifestResponse.status}): ${manifestPath}`);
+                  }
+                  const manifest = await manifestResponse.json() as { parts?: number[] };
+                  const partLengths = manifest.parts ?? [];
+                  if (!Array.isArray(partLengths) || partLengths.length === 0 ||
+                    partLengths.some((size) => !Number.isSafeInteger(size) || size <= 0)) {
+                    throw new Error("Das V6-Kartenmanifest enthält keine gültigen Kartenteile.");
+                  }
+                  const totalBytes = partLengths.reduce((sum, size) => sum + size, 0);
+                  const assembled = new Uint8Array(totalBytes);
+                  let received = 0;
+
+                  for (let index = 0; index < partLengths.length; index += 1) {
+                    const partPath = `${path}.part${String(index).padStart(2, "0")}`;
+                    const response = await fetch(gameAsset(partPath), {
+                      cache: "force-cache",
+                      signal: loadAbort.signal,
+                    });
+                    if (!response.ok) {
+                      throw new Error(`Kartenteil fehlt oder nicht erreichbar (${response.status}): ${partPath}`);
+                    }
+                    const part = await response.arrayBuffer();
+                    if (part.byteLength !== partLengths[index]) {
+                      throw new Error(`Kartenteil unvollständig (${part.byteLength}/${partLengths[index]} Byte): ${partPath}`);
+                    }
+                    assembled.set(new Uint8Array(part), received);
+                    received += part.byteLength;
+                    if (!dead) setProgress(start + Math.min(span, Math.round((span * received) / totalBytes)));
+                  }
+
+                  data = assembled.buffer;
+          """
+          source_text = source_text[:start] + replacement + source_text[end:]
+          source_text = source_text.replace(
+              'await paint("Neue Karte Katzenelnbogen V5", 6);',
+              'await paint("Neue Karte Katzenelnbogen V6", 6);',
+          )
+          source_text = source_text.replace(
+              '/models/katzenelnbogen-v5-optimized.glb.gz',
+              '/models/katzenelnbogen-v6-ultra-web.glb.gz',
+          )
+          source_text = source_text.replace(
+              "Die V5-Datei ist weder eine gültige GZIP-Datei noch ein GLB.",
+              "Die Kartendatei ist weder eine gültige GZIP-Datei noch ein GLB.",
+          )
+          loader_path.write_text(source_text, encoding="utf-8")
+
+          old_map = Path("artifacts/3d-game/public/models/katzenelnbogen-v5-optimized.glb.gz")
+          if old_map.exists():
+              old_map.unlink()
+              print(f"Alte V5-Map entfernt: {old_map}")
+
+          print("Loader wurde auf Katzenelnbogen V6 umgestellt.")
+          PY
+      - name: Check patch and commit
+        shell: bash
+        run: |
+          git diff --check
+          git rm -f .github/workflows/prepare-katzenelnbogen-v6.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add artifacts/3d-game/public/models/katzenelnbogen-v6-ultra-web.glb.gz.part*
+          git add artifacts/3d-game/public/models/katzenelnbogen-v6-ultra-web.glb.gz.manifest.json
+          git add artifacts/3d-game/src/game/LastStop.tsx
+          git add -u artifacts/3d-game/public/models/katzenelnbogen-v5-optimized.glb.gz
+          git commit -m "Update Secret Tales to Katzenelnbogen V6"
+          git push origin HEAD:main
