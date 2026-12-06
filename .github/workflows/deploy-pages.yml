@@ -141,16 +141,41 @@ jobs:
       - name: Import and inventory SH-Sound audio pack
         run: python3 scripts/import-soundpack.py
 
-      - name: Split Katzenelnbogen V5 for reliable browser delivery
+      - name: Verify Katzenelnbogen V6 chunks for browser delivery
         working-directory: artifacts/3d-game
         run: |
-          MODEL="public/models/katzenelnbogen-v5-optimized.glb.gz"
-          split -b 18m -d -a 2 "$MODEL" "$MODEL.part"
-          PARTS=(${MODEL}.part*)
-          test "${#PARTS[@]}" -eq 5
-          echo "Generated V5 map chunks:"
-          ls -lh "${MODEL}.part"*
-          rm "$MODEL"
+          python3 - <<'PY'
+          import gzip, io, json
+          from pathlib import Path
+
+          model = Path("public/models/katzenelnbogen-v6-ultra-web.glb.gz")
+          manifest_path = Path(str(model) + ".manifest.json")
+          if not manifest_path.is_file():
+              raise SystemExit(f"V6-Manifest fehlt: {manifest_path}")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          parts = manifest.get("parts")
+          if not isinstance(parts, list) or not parts:
+              raise SystemExit("V6-Manifest enthält keine Kartenteile.")
+
+          assembled = bytearray()
+          for index, expected_size in enumerate(parts):
+              part_path = Path(f"{model}.part{index:02d}")
+              if not part_path.is_file():
+                  raise SystemExit(f"V6-Kartenteil fehlt: {part_path}")
+              chunk = part_path.read_bytes()
+              if len(chunk) != expected_size:
+                  raise SystemExit(f"V6-Kartenteil unvollständig: {part_path} ({len(chunk)}/{expected_size})")
+              assembled.extend(chunk)
+
+          if assembled[:2] != bytes([0x1f, 0x8b]):
+              raise SystemExit("V6-Kartenteile ergeben keinen gültigen GZIP-Datenstrom.")
+          with gzip.GzipFile(fileobj=io.BytesIO(assembled), mode="rb") as stream:
+              if stream.read(4) != b"glTF":
+                  raise SystemExit("V6-GZIP enthält keine GLB-Datei.")
+
+          print(f"V6 Map verifiziert: {len(parts)} Teile, {len(assembled):,} komprimierte Bytes.")
+          PY
+
       - name: Add Epilog test map
         working-directory: artifacts/3d-game
         run: |
