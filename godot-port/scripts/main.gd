@@ -509,8 +509,24 @@ func _show_inventory() -> void:
 	_inventory_label.text = "MEDIKITS: %d" % _player.medkits
 	_inventory_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(_inventory_label)
-	_make_button(stack, "MEDIKIT BENUTZEN  [Q]", func(): _player.use_medkit(); _show_inventory())
-	_make_button(stack, "SCHLIESSEN  [I]", func(): _inventory_open = false; _build_hud(); _player.set_mouse_capture(true))
+	_make_button(stack, "MEDIKIT BENUTZEN  [Q]", Callable(self, "_use_inventory_medkit"))
+	_make_button(stack, "SCHLIESSEN  [I]", Callable(self, "_close_inventory"))
+
+func _use_inventory_medkit() -> void:
+	if _player != null:
+		_player.use_medkit()
+		_show_inventory()
+
+func _close_inventory() -> void:
+	_inventory_open = false
+	_build_hud()
+	if _player != null:
+		_player.set_mouse_capture(true)
+
+func _close_map_note() -> void:
+	_build_hud()
+	if _player != null:
+		_player.set_mouse_capture(true)
 
 func _show_map_note() -> void:
 	if _player == null:
@@ -524,7 +540,7 @@ func _show_map_note() -> void:
 	message.text = "Die native Welt ist geladen.\nDie interaktive Kartenoberfläche wird in einem\nspäteren Port-Schritt ergänzt."
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(message)
-	_make_button(stack, "ZURÜCK", func(): _build_hud(); _player.set_mouse_capture(true))
+	_make_button(stack, "ZURÜCK", Callable(self, "_close_map_note"))
 
 func _toggle_pause() -> void:
 	if _player == null or _loading:
