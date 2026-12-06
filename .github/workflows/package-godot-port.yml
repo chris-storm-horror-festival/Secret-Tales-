@@ -1,0 +1,95 @@
+name: Package Secret Tales Godot Port
+
+on:
+  push:
+    branches: [godot-native-port]
+    paths:
+      - "godot-port/**"
+      - "scripts/prepare-kiko-v5.py"
+      - "Kiko v.5 New/**"
+      - ".github/workflows/package-godot-port.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: secret-tales-godot-port
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout port branch
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xz-utils unzip libxi6 libxrender1 libxxf86vm1 libxkbcommon0 libegl1 libgl1
+
+      - name: Build the combined Kiko v5 rig and animation GLB
+        shell: bash
+        run: |
+          set -euo pipefail
+          BLENDER_VERSION="4.5.17"
+          BLENDER_ARCHIVE="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          BLENDER_FILE="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          BLENDER_MIRRORS=(
+            "https://mirror.blender.org/release/Blender4.5/$BLENDER_FILE"
+            "https://mirror.clarkson.edu/blender/release/Blender4.5/$BLENDER_FILE"
+            "https://download.blender.org/release/Blender4.5/$BLENDER_FILE"
+          )
+          downloaded=false
+          for mirror in "${BLENDER_MIRRORS[@]}"; do
+            echo "Trying Blender mirror: $mirror"
+            if curl --fail --location --retry 2 --retry-all-errors --connect-timeout 20 --max-time 900 --silent --show-error "$mirror" --output "$BLENDER_ARCHIVE" && test -s "$BLENDER_ARCHIVE"; then
+              downloaded=true
+              break
+            fi
+            rm -f "$BLENDER_ARCHIVE"
+          done
+          if [ "$downloaded" != true ]; then
+            echo "Could not download Blender $BLENDER_VERSION" >&2
+            exit 1
+          fi
+          tar -xJf "$BLENDER_ARCHIVE" -C "$RUNNER_TEMP"
+          BLENDER_BIN="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64/blender"
+          "$BLENDER_BIN" --background --python scripts/prepare-kiko-v5.py
+          test -s artifacts/3d-game/public/models/kiko-v5.glb
+          mkdir -p godot-port/assets/characters
+          cp artifacts/3d-game/public/models/kiko-v5.glb godot-port/assets/characters/kiko-v5.glb
+          echo "Kiko V5 GLB created:"
+          ls -lh godot-port/assets/characters/kiko-v5.glb
+
+      - name: Validate Godot project and import assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_VERSION="4.7.2"
+          GODOT_ZIP="$RUNNER_TEMP/godot-${GODOT_VERSION}.zip"
+          GODOT_URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl --fail --location --retry 3 "$GODOT_URL" --output "$GODOT_ZIP"
+          unzip -o "$GODOT_ZIP" -d "$RUNNER_TEMP/godot"
+          GODOT_BIN="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          chmod +x "$GODOT_BIN"
+          "$GODOT_BIN" --version
+          "$GODOT_BIN" --headless --path godot-port --editor --quit
+          "$GODOT_BIN" --headless --path godot-port --quit-after 3
+
+      - name: Create test package
+        run: |
+          set -euo pipefail
+          rm -rf godot-port/.godot
+          cd godot-port
+          zip -r "$RUNNER_TEMP/Secret-Tales-Godot-Port.zip" . -x ".godot/*" "*/.DS_Store"
+          ls -lh "$RUNNER_TEMP/Secret-Tales-Godot-Port.zip"
+
+      - name: Upload Godot project artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Secret-Tales-Godot-Port
+          path: ${{ runner.temp }}/Secret-Tales-Godot-Port.zip
+          if-no-files-found: error
+          retention-days: 30
