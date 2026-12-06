@@ -238,30 +238,73 @@ const MAJOR = [
 ];
 
 function hipTrack(clip: THREE.AnimationClip) {
-  return clip.tracks.find((item) => item.name.includes("Hips.position"));
+  return clip.tracks.find((item) => item.name.toLowerCase().endsWith("hips.position"));
 }
 
-function lockHips(clip: THREE.AnimationClip) {
+type HipAxis = 0 | 1 | 2;
+
+function getKikoHipUpAxis(model: THREE.Object3D): HipAxis {
+  model.updateWorldMatrix(true, true);
+  let rootBone: THREE.Bone | undefined;
+  model.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (bone.isBone && !(bone.parent as THREE.Bone | null)?.isBone && !rootBone) {
+      rootBone = bone;
+    }
+  });
+  const rigRoot = rootBone?.parent ?? model;
+  rigRoot.updateWorldMatrix(true, false);
+
+  // The Kiko GLB has a Z-up armature converted to glTF by a 90° X rotation.
+  // Detect the real local up-axis rather than assuming Mixamo Y-up.
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const axes = [
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+  ];
+  let bestAxis: HipAxis = 1;
+  let bestAlignment = -1;
+  for (let index = 0; index < axes.length; index += 1) {
+    const axis = axes[index].transformDirection(rigRoot.matrixWorld);
+    const alignment = Math.abs(axis.dot(worldUp));
+    if (alignment > bestAlignment) {
+      bestAlignment = alignment;
+      bestAxis = index as HipAxis;
+    }
+  }
+  return bestAxis;
+}
+
+function lockHips(clip: THREE.AnimationClip, verticalAxis: HipAxis = 1) {
   const track = hipTrack(clip);
   if (!track) return;
   const values = track.values;
-  const x = values[0];
-  const z = values[2];
+  const horizontalAxes = [0, 1, 2].filter((axis) => axis !== verticalAxis);
+  const fixed = horizontalAxes.map((axis) => values[axis]);
   for (let i = 0; i < values.length; i += 3) {
-    values[i] = x;
-    values[i + 2] = z;
+    values[i + horizontalAxes[0]] = fixed[0];
+    values[i + horizontalAxes[1]] = fixed[1];
   }
 }
 
-function groundHurt(clip: THREE.AnimationClip) {
+function groundHurt(
+  clip: THREE.AnimationClip,
+  verticalAxis: HipAxis = 1,
+  walkClip?: THREE.AnimationClip,
+) {
   const track = hipTrack(clip);
   if (!track) return;
-  const walk = clipPack?.clips.walk ? hipTrack(clipPack.clips.walk) : null;
-  let y = walk ? walk.values[1] : track.values[1];
+  const walk = walkClip ? hipTrack(walkClip) : null;
+  let height = walk ? walk.values[verticalAxis] : track.values[verticalAxis];
   if (!walk) {
-    for (let i = 1; i < track.values.length; i += 3) y = Math.min(y, track.values[i]);
+    for (let i = verticalAxis; i < track.values.length; i += 3) {
+      height = Math.min(height, track.values[i]);
+    }
   }
-  for (let i = 1; i < track.values.length; i += 3) track.values[i] = y;
+  for (let i = verticalAxis; i < track.values.length; i += 3) {
+    track.values[i] = height;
+  }
 }
 
 function fitMixamo(source: THREE.BufferGeometry, rig: THREE.Object3D) {
@@ -493,78 +536,91 @@ function kikoActionKey(name: string): string | null {
   return null;
 }
 
-function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
-  model.updateWorldMatrix(true, true);
-  model.traverse((object) => {
-    const skinned = object as THREE.SkinnedMesh;
-    if (skinned.isSkinnedMesh) skinned.skeleton.update();
-  });
+function kikoBoneKey(name: string): string {
+  return name
+    .split(":")
+    .pop()!
+    .replace(/\.\d+$/, "")
+    .replace(/^mixamorig/i, "")
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase();
+}
 
-  const bones: THREE.Bone[] = [];
+function findKikoBone(model: THREE.Object3D, ...names: string[]): THREE.Bone | null {
+  const wanted = new Set(names.map((name) => kikoBoneKey(name)));
+  let found: THREE.Bone | null = null;
   model.traverse((object) => {
     const bone = object as THREE.Bone;
-    if (bone.isBone) bones.push(bone);
+    if (bone.isBone && wanted.has(kikoBoneKey(bone.name))) found = bone;
   });
-  if (bones.length < 2) return new THREE.Box3();
+  return found;
+}
 
-  // In this GLB the Armature node carries the Blender Z-up -> glTF Y-up
-  // rotation AND a 0.01 object scale. Measuring bone world positions directly
-  // therefore reports only ~0.018 m, even though the rig is full size.
-  // Measure bone origins in the top-level bone-container's local coordinates,
-  // then restore the outer model scale and remap that container's up axis to
-  // game Y. The skinned mesh and its texture are not modified.
-  // Use the actual top of the joint hierarchy (Hips), then its non-bone
-  // parent (Armature). Do not use the first bone in GLB node order: that is
-  // often a finger/head tip and would produce the wrong inverse transform.
-  const rootBone = bones.find((bone) => !(bone.parent as THREE.Bone | null)?.isBone);
-  const boneContainer: THREE.Object3D = rootBone?.parent ?? model;
-
-  boneContainer.updateWorldMatrix(true, false);
-  const inverseContainer = boneContainer.matrixWorld.clone().invert();
-  const worldUp = new THREE.Vector3(0, 1, 0);
-  const localAxes = [
-    new THREE.Vector3(1, 0, 0),
-    new THREE.Vector3(0, 1, 0),
-    new THREE.Vector3(0, 0, 1),
-  ];
-  let upAxis = 1;
-  let upAlignment = -1;
-  let upSign = 1;
-  localAxes.forEach((axis, index) => {
-    axis.transformDirection(boneContainer.matrixWorld);
-    const alignment = Math.abs(axis.dot(worldUp));
-    if (alignment > upAlignment) {
-      upAlignment = alignment;
-      upAxis = index;
-      upSign = Math.sign(axis.dot(worldUp)) || 1;
-    }
-  });
-
-  const horizontalAxes = [0, 1, 2].filter((index) => index !== upAxis);
-  const outerScale = model.getWorldScale(new THREE.Vector3());
-  const scaleForAxis = [outerScale.x, outerScale.y, outerScale.z];
-  const bounds = new THREE.Box3();
-  const worldPoint = new THREE.Vector3();
-  const localPoint = new THREE.Vector3();
-
-  for (const bone of bones) {
-    bone.getWorldPosition(worldPoint);
-    localPoint.copy(worldPoint).applyMatrix4(inverseContainer);
-    const values = [localPoint.x, localPoint.y, localPoint.z];
-    const normalizedPoint = new THREE.Vector3(
-      values[horizontalAxes[0]] * scaleForAxis[horizontalAxes[0]],
-      values[upAxis] * upSign * scaleForAxis[upAxis],
-      values[horizontalAxes[1]] * scaleForAxis[horizontalAxes[1]],
-    );
-    if (
-      Number.isFinite(normalizedPoint.x) &&
-      Number.isFinite(normalizedPoint.y) &&
-      Number.isFinite(normalizedPoint.z)
-    ) {
-      bounds.expandByPoint(normalizedPoint);
-    }
+function translateKikoModelInWorld(model: THREE.Object3D, offset: THREE.Vector3) {
+  if (!model.parent) {
+    model.position.add(offset);
+  } else {
+    model.parent.updateWorldMatrix(true, false);
+    const parentOrigin = model.parent.worldToLocal(new THREE.Vector3(0, 0, 0));
+    const parentTarget = model.parent.worldToLocal(offset.clone());
+    model.position.add(parentTarget.sub(parentOrigin));
   }
+  model.updateWorldMatrix(true, true);
+}
 
+function correctKikoUpright(model: THREE.Object3D): number {
+  const hips = findKikoBone(model, "hips");
+  const head = findKikoBone(model, "head");
+  if (!hips || !head) return 0;
+
+  model.updateWorldMatrix(true, true);
+  const hipsBefore = hips.getWorldPosition(new THREE.Vector3());
+  const headBefore = head.getWorldPosition(new THREE.Vector3());
+  const spine = headBefore.sub(hipsBefore);
+  if (spine.lengthSq() < 1e-8) return 0;
+
+  spine.normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const alignment = THREE.MathUtils.clamp(spine.dot(worldUp), -1, 1);
+  const angle = Math.acos(alignment);
+  // A small natural lean is part of the authored pose. Only correct a clear
+  // axis error (more than 12 degrees), never the character's normal posture.
+  if (angle < THREE.MathUtils.degToRad(12)) return 0;
+
+  const worldCorrection = new THREE.Quaternion().setFromUnitVectors(spine, worldUp);
+  const parentRotation = new THREE.Quaternion();
+  model.parent?.getWorldQuaternion(parentRotation);
+  const localCorrection = parentRotation
+    .clone()
+    .invert()
+    .multiply(worldCorrection)
+    .multiply(parentRotation);
+
+  // Rotate around the hips instead of around the FBX/GLB scene origin.
+  model.quaternion.premultiply(localCorrection);
+  model.updateWorldMatrix(true, true);
+  const hipsAfter = hips.getWorldPosition(new THREE.Vector3());
+  translateKikoModelInWorld(model, hipsBefore.sub(hipsAfter));
+
+  console.warn("[KIKO] Corrected an imported rig tilt around the Hips pivot", {
+    correctionDegrees: Number(THREE.MathUtils.radToDeg(angle).toFixed(2)),
+    method: "Hips-to-Head axis aligned to world Y",
+  });
+  return angle;
+}
+
+function getKikoRigBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  model.traverse((object) => {
+    const bone = object as THREE.Bone;
+    if (!bone.isBone) return;
+    bone.getWorldPosition(point);
+    if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+      bounds.expandByPoint(point);
+    }
+  });
   return bounds;
 }
 
@@ -575,10 +631,53 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   model.traverse((object) => {
     const mesh = object as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || !mesh.geometry) return;
-    mesh.skeleton.update();
+    // Use the rest-space vertex positions for sizing and floor alignment.
+    // SkinnedMesh.getVertexPosition() applies the current bone pose and can
+    // collapse the bounds during the first imported Mixamo frame; that made
+    // the scale fit depend on an animation sample (the reported 0.58 m).
+    // Skin deformation is still used for rendering by Three.js.
     const position = mesh.geometry.getAttribute("position");
     if (!position) return;
     for (let index = 0; index < position.count; index += 1) {
+      point.fromBufferAttribute(position, index);
+      point.applyMatrix4(mesh.matrixWorld);
+      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        bounds.expandByPoint(point);
+      }
+    }
+  });
+  return bounds;
+}
+
+function rebindKikoSkinToFittedModel(model: THREE.Object3D) {
+  // installKikoCharacter changes the GLTF scene's outer scale and translates
+  // it to the player pivot after GLTFLoader has created the original bind
+  // matrices. Those matrices must be recalculated at the final world transform;
+  // otherwise the new ancestor scale is applied a second time by skinning and
+  // the rendered body can be thrown far outside the camera frustum.
+  model.updateWorldMatrix(true, true);
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.skeleton) return;
+    mesh.bind(mesh.skeleton);
+    mesh.skeleton.update();
+  });
+  model.updateWorldMatrix(true, true);
+}
+
+function getKikoDeformedMeshBounds(model: THREE.Object3D): THREE.Box3 {
+  model.updateWorldMatrix(true, true);
+  const bounds = new THREE.Box3();
+  const point = new THREE.Vector3();
+  model.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.geometry) return;
+    const position = mesh.geometry.getAttribute("position");
+    if (!position) return;
+    mesh.updateMatrixWorld(true);
+    for (let index = 0; index < position.count; index += 1) {
+      // Unlike the rest-space fit above, this measures the vertices exactly
+      // as the SkinnedMesh shader will deform them in the current pose.
       mesh.getVertexPosition(index, point);
       point.applyMatrix4(mesh.matrixWorld);
       if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
@@ -589,30 +688,47 @@ function getKikoSkinnedMeshBounds(model: THREE.Object3D): THREE.Box3 {
   return bounds;
 }
 
-export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2) {
-  // GLTFLoader already applies Blender's Z-up to glTF Y-up conversion on
-  // the Armature node. Do not rotate the GLB scene a second time here.
+export function installKikoCharacter(model: THREE.Object3D, clips: THREE.AnimationClip[], targetHeight = 2.2, textureOverride?: THREE.Texture) {
+  // First verify the actual Hips-to-Head direction. GLTFLoader normally gives
+  // us a Y-up scene; this only repairs a clearly tilted imported rig.
   model.updateWorldMatrix(true, true);
+  const uprightCorrection = correctKikoUpright(model);
   // Fit from the actual skinned OBJ surface. The source FBX has a 0.01
   // armature/object unit scale, so bone bounds alone can hide a mesh that was
   // accidentally shrunk during OBJ weight transfer.
   const sourceMeshBounds = getKikoSkinnedMeshBounds(model);
   const measuredHeight = sourceMeshBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(measuredHeight) || measuredHeight < 0.25) {
+  // This GLB stores the armature under a 0.01 node scale. The exported mesh
+  // has already been converted to the armature's local Y-up basis, so its
+  // rest-space world bound is intentionally about 0.0189 m before fitting.
+  // Do not reject it as a missing OBJ: the outer model scale below compensates
+  // for that nested scale and fits the measured bound to the 2.2 m mannequin.
+  if (
+    sourceMeshBounds.isEmpty() ||
+    !Number.isFinite(measuredHeight) ||
+    measuredHeight < 1e-5
+  ) {
     throw new Error(
-      `Kikos originales OBJ-Mesh ist zu klein oder fehlt (Höhe: ${measuredHeight.toFixed(5)} m).`
+      `Kikos originales OBJ-Mesh fehlt oder hat ungültige Maße (Höhe: ${measuredHeight.toFixed(5)} m).`
     );
   }
   const height = measuredHeight;
 
+  const hipUpAxis = getKikoHipUpAxis(model);
   const mapped = new Map<string, THREE.AnimationClip>();
   for (const clip of clips) {
     const key = kikoActionKey(clip.name);
     if (!key) continue;
-    // The game moves the character root itself; keep Mixamo Hips X/Z in-place.
-    lockHips(clip);
+    // Root motion is driven by the game controller. Lock both horizontal Hips
+    // axes in this GLB's actual armature basis and preserve vertical bob.
+    if (key === "hurt") groundHurt(clip, hipUpAxis, mapped.get("walk"));
+    lockHips(clip, hipUpAxis);
     if (!mapped.has(key)) mapped.set(key, clip);
   }
+  console.info("[KIKO] Hips root-motion axes", {
+    localUpAxis: ["X", "Y", "Z"][hipUpAxis],
+    lockedHorizontalAxes: [0, 1, 2].filter((axis) => axis !== hipUpAxis).map((axis) => ["X", "Y", "Z"][axis]),
+  });
 
   const idle = mapped.get("idle");
   const walk = mapped.get("walk") ?? mapped.get("walkAlt");
@@ -626,7 +742,9 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
   const fittedHeight = Number.isFinite(targetHeight) && targetHeight >= 1.8 && targetHeight <= 3.0
     ? targetHeight
     : 2.2;
-  model.scale.setScalar(fittedHeight / height);
+  // Multiply the existing root scale instead of replacing it: measuredHeight
+  // already includes every transform that was present during the bounds pass.
+  model.scale.multiplyScalar(fittedHeight / height);
   model.updateWorldMatrix(true, true);
 
   // Verify the actual world-space bone height after applying the scale.
@@ -659,22 +777,97 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
       visibleMeshHeight: Number(fittedMeshHeight.toFixed(3)),
     });
   }
+  // Measure the real world-space skeleton, including the Armature node's
+  // scale and rotation. The previous "normalized" measurement stripped the
+  // nested 0.01 scale and could accept a mesh/rig mismatch.
   const fittedRigBounds = getKikoRigBounds(model);
   const fittedRigHeight = fittedRigBounds.getSize(new THREE.Vector3()).y;
-  if (!Number.isFinite(fittedRigHeight) || fittedRigHeight < 1.0) {
-    throw new Error(`Kikos Mixamo-Skelett ist nach der normalisierten Rig-Messung zu klein (Höhe: ${fittedRigHeight.toFixed(3)} m).`);
+  const rigToMeshRatio = fittedRigHeight / Math.max(fittedMeshHeight, 1e-6);
+  if (
+    !Number.isFinite(fittedRigHeight) ||
+    fittedRigHeight < 1.0 ||
+    !Number.isFinite(rigToMeshRatio) ||
+    rigToMeshRatio < 0.55 ||
+    rigToMeshRatio > 1.45
+  ) {
+    throw new Error(
+      `Kikos Mesh und Mixamo-Skelett liegen nicht sauber übereinander (Mesh: ${fittedMeshHeight.toFixed(3)} m, Rig: ${fittedRigHeight.toFixed(3)} m, Verhältnis: ${rigToMeshRatio.toFixed(2)}).`
+    );
   }
-  console.info("[KIKO] Final fitted visible mesh", {
+  console.info("[KIKO] Final fitted visible mesh and world-space rig", {
     sourceMeshHeight: Number(height.toFixed(5)),
     modelScale: Number(model.scale.x.toFixed(3)),
     finalMeshHeight: Number(fittedMeshHeight.toFixed(3)),
     rigHeight: Number(fittedRigHeight.toFixed(3)),
+    rigToMeshRatio: Number(rigToMeshRatio.toFixed(3)),
+    uprightCorrectionDegrees: Number(THREE.MathUtils.radToDeg(uprightCorrection).toFixed(2)),
   });
 
-  // Align the actual shoe/mesh surface, not the shortened bone envelope.
-  if (!fittedMeshBounds.isEmpty() && Number.isFinite(fittedMeshBounds.min.y)) {
-    model.position.y -= fittedMeshBounds.min.y;
+  // Put the feet midpoint over the gameplay origin. Imported FBX/OBJ scene
+  // origins can be far from the character, and the 0.01 source scale magnifies
+  // that offset when the body is fitted to the map's 2.2 m mannequin.
+  const leftFoot = findKikoBone(model, "leftfoot");
+  const rightFoot = findKikoBone(model, "rightfoot");
+  let pivot = fittedMeshBounds.getCenter(new THREE.Vector3());
+  let pivotMethod = "skinned-mesh bounds";
+  if (leftFoot && rightFoot) {
+    const leftPosition = leftFoot.getWorldPosition(new THREE.Vector3());
+    const rightPosition = rightFoot.getWorldPosition(new THREE.Vector3());
+    pivot = leftPosition.add(rightPosition).multiplyScalar(0.5);
+    pivotMethod = "Mixamo feet midpoint";
   }
+  const floorY = fittedMeshBounds.min.y;
+  translateKikoModelInWorld(
+    model,
+    new THREE.Vector3(-pivot.x, -floorY, -pivot.z),
+  );
+
+  const alignedBounds = getKikoSkinnedMeshBounds(model);
+  if (alignedBounds.isEmpty() || Math.abs(alignedBounds.min.y) > 0.025) {
+    throw new Error(
+      `Kiko konnte nicht sauber auf den Boden ausgerichtet werden (Fußhöhe: ${alignedBounds.min.y.toFixed(3)} m).`
+    );
+  }
+
+  // Rebuild skin bind matrices only after the root scale and player/floor
+  // translations are final. Then measure actual skinned vertices, not just
+  // the un-deformed OBJ buffer that was used for initial fitting.
+  rebindKikoSkinToFittedModel(model);
+  let renderedBounds = getKikoDeformedMeshBounds(model);
+  let renderedHeight = renderedBounds.getSize(new THREE.Vector3()).y;
+  if (
+    renderedBounds.isEmpty() ||
+    !Number.isFinite(renderedHeight) ||
+    renderedHeight < 1.0 ||
+    renderedHeight > fittedHeight * 1.5
+  ) {
+    throw new Error(
+      `Kikos tatsächlich deformiertes Mesh ist außerhalb der sichtbaren Größe (Höhe: ${renderedHeight.toFixed(3)} m).`
+    );
+  }
+  if (Math.abs(renderedBounds.min.y) > 0.025) {
+    translateKikoModelInWorld(model, new THREE.Vector3(0, -renderedBounds.min.y, 0));
+    rebindKikoSkinToFittedModel(model);
+    renderedBounds = getKikoDeformedMeshBounds(model);
+    renderedHeight = renderedBounds.getSize(new THREE.Vector3()).y;
+  }
+  if (renderedBounds.isEmpty() || Math.abs(renderedBounds.min.y) > 0.025 || renderedHeight < 1.0) {
+    throw new Error(
+      `Kikos skinnte Figur ist nach dem Rebinding nicht sichtbar ausgerichtet (Höhe: ${renderedHeight.toFixed(3)} m, Fußhöhe: ${renderedBounds.min.y.toFixed(3)} m).`
+    );
+  }
+  console.info("[KIKO] Rebound visible skin and measured rendered geometry", {
+    renderedHeight: Number(renderedHeight.toFixed(3)),
+    floorY: Number(renderedBounds.min.y.toFixed(4)),
+    bindMatricesRecalculated: true,
+  });
+  console.info("[KIKO] Gameplay pivot and floor alignment", {
+    pivotMethod,
+    originalPivot: [Number(pivot.x.toFixed(3)), Number(pivot.y.toFixed(3)), Number(pivot.z.toFixed(3))],
+    floorOffset: Number(floorY.toFixed(3)),
+    finalFootHeight: Number(renderedBounds.min.y.toFixed(4)),
+  });
+
   model.visible = true;
   model.updateMatrixWorld(true);
   model.traverse((object) => {
@@ -690,14 +883,24 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const gameMaterials = sourceMaterials.map((source) => {
       const gltfMaterial = source as THREE.MeshStandardMaterial;
-      if (!gltfMaterial.map) {
-        throw new Error(`Kikos GLB-Material "${gltfMaterial.name || "unnamed"}" enthält keine eingebettete Meshy-Textur.`);
+      // Prefer the standalone original Meshy albedo loaded by LastStop. The
+      // embedded GLB map remains a fallback if the separate image is unavailable.
+      const albedo = textureOverride ?? gltfMaterial.map;
+      if (!albedo) {
+        throw new Error(`Kikos Meshy-Textur fehlt für Material "${gltfMaterial.name || "unnamed"}".`);
       }
-      const material = new THREE.MeshLambertMaterial({
-        map: gltfMaterial.map,
-        color: gltfMaterial.color?.clone() ?? new THREE.Color(0xffffff),
+      albedo.colorSpace = THREE.SRGBColorSpace;
+      albedo.magFilter = THREE.NearestFilter;
+      albedo.minFilter = THREE.NearestFilter;
+      albedo.generateMipmaps = false;
+      albedo.needsUpdate = true;
+
+      // MeshBasicMaterial deliberately does not depend on world lighting. This
+      // keeps the textured player visible in dark PSX scenes and under fog.
+      const material = new THREE.MeshBasicMaterial({
+        map: albedo,
+        color: 0xffffff,
         vertexColors: mesh.geometry.hasAttribute("color"),
-        flatShading: true,
         dithering: true,
         transparent: false,
         opacity: 1,
@@ -706,13 +909,7 @@ export function installKikoCharacter(model: THREE.Object3D, clips: THREE.Animati
         side: THREE.DoubleSide,
       });
       material.fog = true;
-      if (material.map) {
-        material.map.colorSpace = THREE.SRGBColorSpace;
-        material.map.magFilter = THREE.NearestFilter;
-        material.map.minFilter = THREE.NearestFilter;
-        material.map.generateMipmaps = false;
-        material.map.needsUpdate = true;
-      }
+      material.toneMapped = false;
       applyPs1(material);
       return material;
     });
@@ -811,6 +1008,45 @@ function makeKiko(): Actor {
     initialAction.play();
   }
   mixer.update(0);
+
+  // The original OBJ was floor-aligned in bind/rest pose. The first Idle
+  // sample can lift the feet slightly, so align the actual animated SkinnedMesh
+  // once more after the initial action has been evaluated. The engine can then
+  // place the actor root directly on its ground height without a floating gap.
+  body.updateWorldMatrix(true, true);
+  const idleBounds = getKikoDeformedMeshBounds(body);
+  const idleFootY = idleBounds.min.y;
+  const idleHeight = idleBounds.getSize(new THREE.Vector3()).y;
+  // Some Mixamo idle exports contain a large initial Hips translation even
+  // though the bind-pose mesh was already floor-aligned. Permit a correction
+  // proportional to the measured character height, but still reject offsets
+  // that are implausible for this 2.2 m character or malformed skin bounds.
+  const maxIdleGroundCorrection = Math.max(0.75, meshHeight * 0.7);
+  if (
+    !Number.isFinite(idleFootY) ||
+    idleBounds.isEmpty() ||
+    !Number.isFinite(idleHeight) ||
+    idleHeight < 1.0 ||
+    idleHeight > Math.max(3.3, meshHeight * 1.35) ||
+    Math.abs(idleFootY) > maxIdleGroundCorrection
+  ) {
+    throw new Error(
+      `Kikos Idle-Pose hat keine gültige Fußhöhe (Unterkante: ${idleFootY.toFixed(3)} m, Höhe: ${idleHeight.toFixed(3)} m, erlaubte Korrektur: ${maxIdleGroundCorrection.toFixed(3)} m).`
+    );
+  }
+  body.position.y -= idleFootY;
+  body.updateWorldMatrix(true, true);
+  const groundedIdleBounds = getKikoDeformedMeshBounds(body);
+  const groundedIdleFootY = groundedIdleBounds.min.y;
+  if (!Number.isFinite(groundedIdleFootY) || Math.abs(groundedIdleFootY) > 0.015) {
+    throw new Error(
+      `Kikos Idle-Pose konnte nicht auf Bodenhöhe ausgerichtet werden (Fußhöhe: ${groundedIdleFootY.toFixed(3)} m).`
+    );
+  }
+  console.info("[KIKO] Animated idle feet grounded", {
+    correction: Number((-idleFootY).toFixed(4)),
+    finalFootY: Number(groundedIdleFootY.toFixed(4)),
+  });
 
   const empty = () => new THREE.Group();
   return {

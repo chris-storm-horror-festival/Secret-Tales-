@@ -280,7 +280,8 @@ export async function unlockAudio(): Promise<void> {
 
     startBed();
     void preloadSfx();
-    await startMusic();
+    // Music is deliberately not started by the boot gesture. LastStop starts
+    // the menu soundtrack only after the PSX/NEXA boot and title intro finish.
   } catch {
     // Autoplay may still be blocked. A later real user gesture can retry.
   }

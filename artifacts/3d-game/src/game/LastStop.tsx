@@ -495,8 +495,6 @@ function PauseMenu({
 
 function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
   const [stage, setStage] = useState<"psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit">("psx-enter");
-  const [soundStartedUi, setSoundStartedUi] = useState(false);
-  const playSoundRef = useRef<(() => void) | null>(null);
   const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
@@ -505,103 +503,34 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
 
   useEffect(() => {
     let alive = true;
-    let activeStage: "psx-enter" | "psx-exit" | "nexa-blank" | "nexa-enter" | "nexa-exit" = "psx-enter";
-    let soundStarted = false;
-    let soundAttempting = false;
-    const mp3Url = gameAsset("/audio/psx1-boot-ident.mp3");
-    const wavUrl = gameAsset("/audio/psx1-boot-ident.wav");
-    const sound = new Audio(mp3Url);
-    let usingWavFallback = false;
-    sound.preload = "auto";
-    sound.volume = 1;
-    sound.addEventListener("error", () => {
-      // If the browser cannot decode the MP3, try the normalized PCM WAV.
-      if (alive && !usingWavFallback) {
-        usingWavFallback = true;
-        sound.src = wavUrl;
-        sound.load();
-      }
-    });
-    sound.load();
-
-    const playBootSound = (fromUserGesture = false) => {
-      if (!alive || (activeStage !== "psx-enter" && activeStage !== "psx-exit") || soundStarted) return;
-      // A user gesture must be allowed to retry even while an autoplay
-      // rejection is still settling.
-      if (soundAttempting && !fromUserGesture) return;
-      if (fromUserGesture && soundAttempting) {
-        sound.pause();
-        soundAttempting = false;
-      }
-      soundAttempting = true;
-      try {
-        sound.currentTime = 0;
-      } catch {
-        // The browser may not have loaded metadata yet; play() can still queue.
-      }
-      const attempt = sound.play();
-      if (attempt && typeof attempt.then === "function") {
-        attempt.then(() => {
-          soundStarted = true;
-          soundAttempting = false;
-          if (alive) setSoundStartedUi(true);
-        }).catch(() => {
-          soundAttempting = false;
-          // Audible autoplay is restricted by some browsers. The same sound
-          // is retried synchronously on the first click, tap or key press.
-          if (alive) setSoundStartedUi(false);
-        });
-      } else {
-        soundStarted = true;
-        soundAttempting = false;
-      }
-    };
-
-    const unlockDuringBoot = () => playBootSound(true);
-    playSoundRef.current = unlockDuringBoot;
-    window.addEventListener("keydown", unlockDuringBoot, true);
-
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
     const run = async () => {
-      // Attempt immediately; browsers that block audible autoplay expose a
-      // small click/tap/key hint while the PSX logo is still on screen.
-      window.setTimeout(playBootSound, 120);
-
+      // PSX 1 logo.
       await wait(3550);
       if (!alive) return;
-      activeStage = "psx-exit";
       setStage("psx-exit");
-
-      // Let the complete exit animation finish, then show a clean white card
-      // before NEXA enters. This prevents the two logo layers from overlapping.
       await wait(2150);
       if (!alive) return;
-      activeStage = "nexa-blank";
+
+      // Clean white gap between the two independent brand cards.
       setStage("nexa-blank");
       await wait(360);
       if (!alive) return;
 
-      activeStage = "nexa-enter";
+      // NEXA logo.
       setStage("nexa-enter");
       await wait(3550);
       if (!alive) return;
-      activeStage = "nexa-exit";
       setStage("nexa-exit");
       await wait(2150);
       if (!alive) return;
 
-      sound.pause();
       onCompleteRef.current();
     };
 
     void run();
     return () => {
       alive = false;
-      sound.pause();
-      sound.removeAttribute("src");
-      sound.load();
-      playSoundRef.current = null;
-      window.removeEventListener("keydown", unlockDuringBoot, true);
     };
   }, []);
 
@@ -617,16 +546,6 @@ function BrandBootSequence({ onComplete }: { onComplete: () => void }) {
             className="brand-boot-logo brand-boot-logo-psx"
             draggable={false}
           />
-          {!soundStartedUi && psxVisible ? (
-            <button
-              type="button"
-              className="brand-boot-sound-hint"
-              onClick={() => playSoundRef.current?.()}
-              aria-label="Boot-Sound starten"
-            >
-              SOUND STARTEN
-            </button>
-          ) : null}
         </div>
       ) : nexaVisible ? (
         <div className={`brand-boot-stage brand-boot-nexa ${stage === "nexa-enter" ? "brand-boot-enter" : "brand-boot-exit"}`}>
@@ -693,12 +612,12 @@ function BootScreen({
 
   useEffect(() => {
     if (gate !== "press") return;
-    const go = (event: Event) => {
+    const go = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       event.preventDefault();
       onPress();
     };
     window.addEventListener("keydown", go);
-    window.addEventListener("pointerdown", go);
     let raf = 0;
     let held = false;
     const tick = () => {
@@ -709,19 +628,13 @@ function BootScreen({
           if (pad?.connected && pad.buttons.some((button) => button.pressed || button.value > 0.5)) down = true;
         }
       }
-      if (down && !held) {
-        window.requestAnimationFrame(() => {
-          unlockAudio();
-          onPress();
-        });
-      }
+      if (down && !held) onPress();
       held = down;
       raf = window.requestAnimationFrame(tick);
     };
     raf = window.requestAnimationFrame(tick);
     return () => {
       window.removeEventListener("keydown", go);
-      window.removeEventListener("pointerdown", go);
       window.cancelAnimationFrame(raf);
     };
   }, [gate, onPress]);
@@ -747,10 +660,12 @@ function BootScreen({
         </div>
       ) : null}
       {gate === "press" ? (
-        <div className="grid h-full place-items-center">
-          <p className="animate-pulse px-6 text-center font-display text-sm tracking-[0.32em] sm:text-base">
-            BELIEBIGE TASTE DRÜCKEN
-          </p>
+        <div className="boot-start-screen absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black px-6 text-center">
+          <div className="boot-start-mark" aria-hidden="true">PSX 1</div>
+          <button type="button" className="boot-start-button" onClick={onPress}>
+            START BOOTEN
+          </button>
+          <p className="boot-start-hint">KLICKEN · ENTER / SPACE · GAMEPAD A</p>
         </div>
       ) : null}
       {gate === "load" ? (
@@ -781,16 +696,39 @@ export function LastStop() {
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [boot, setBoot] = useState("Dateien");
   const [bootError, setBootError] = useState<string | null>(null);
-  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("brand");
+  const [gate, setGate] = useState<"brand" | "shelf" | "select" | "chapter" | "intro" | "press" | "load" | "menu">("press");
+  const bootSoundRef = useRef<HTMLAudioElement | null>(null);
   const [progress, setProgress] = useState(0);
   const [loadRequest, setLoadRequest] = useState<{ id: number; map: MapId; difficulty: Difficulty } | null>(null);
   const loadSequence = useRef(0);
   const wantsStart = useRef<boolean | null>(null);
   const endIntro = useCallback(() => setGate((current) => (current === "intro" ? "menu" : current)), []);
   const pressBoot = useCallback(() => {
+    // This handler runs directly from the START BOOTEN click/key gesture.
+    // Start the supplied PSX ident here so Safari can authorize audible playback.
     unlockAudio();
-    playClip("menuClick", 0.7);
-    setGate("menu");
+    playClip("menuClick", 0.22);
+
+    const previous = bootSoundRef.current;
+    if (previous) previous.pause();
+
+    const sound = new Audio(gameAsset("/audio/psx1-boot-ident.mp3"));
+    let wavFallback = false;
+    sound.preload = "auto";
+    sound.volume = 1;
+    sound.addEventListener("error", () => {
+      if (wavFallback) return;
+      wavFallback = true;
+      sound.src = gameAsset("/audio/psx1-boot-ident.wav");
+      sound.load();
+      void sound.play().catch(() => {});
+    });
+    bootSoundRef.current = sound;
+    void sound.play().catch(() => {
+      // The audio element also has a normalized PCM WAV fallback.
+    });
+
+    setGate("brand");
   }, []);
 
   useEffect(() => {
@@ -798,14 +736,10 @@ export function LastStop() {
   }, []);
 
   useEffect(() => {
-    // Start/preload the menu soundtrack during the white intro card so it is
-    // already running when the title menu fades in. Browser autoplay rules may
-    // still require the first pointer/key/gamepad gesture to unlock audio.
+    // Keep audio unlocked during the intro, but do not start menu music
+    // while the PSX/NEXA boot ident and title intro are still playing.
     if (gate === "intro") {
-      void startMusic();
       const unlockOnIntroGesture = () => {
-        // unlockAudio resumes the context and requests the already-preloaded
-        // soundtrack. Do not start a second concurrent track load here.
         unlockAudio();
       };
       window.addEventListener("pointerdown", unlockOnIntroGesture, { once: true });
@@ -816,8 +750,15 @@ export function LastStop() {
       };
     }
     if (gate !== "menu") return;
-    unlockAudio();
-    return;
+    // The title menu is now visible. Resume the audio context first, then
+    // begin the looping/random menu soundtrack at this exact transition.
+    let active = true;
+    void unlockAudio().then(() => {
+      if (active) void startMusic();
+    });
+    return () => {
+      active = false;
+    };
   }, [gate]);
 
   useEffect(() => {
@@ -870,6 +811,26 @@ export function LastStop() {
         image.onerror = () => resolve(null);
         image.src = gameAsset(path);
       });
+    const loadKikoTexture = async () => {
+      const image = await loadImage("/models/kiko-v5-albedo.jpg");
+      if (!image) {
+        console.warn("[KIKO] Standalone albedo not available; using embedded GLB texture");
+        return null;
+      }
+      const THREE = await import("three");
+      const texture = new THREE.Texture(image);
+      texture.flipY = false; // Match GLTFLoader's glTF UV convention.
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      console.info("[KIKO] Standalone original Meshy albedo loaded", {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
+      return texture;
+    };
     const loadBuffer = async (path: string, optional = false) => {
       const response = await fetch(gameAsset(path));
       if (!response.ok) {
@@ -1009,8 +970,10 @@ export function LastStop() {
           await paint("Kiko v5 mit Mixamo-Animationen laden", 58);
           const character = await loadModel(loader, "/models/kiko-v5.glb", 60, 34);
           if (dead) return;
+          const kikoTexture = await loadKikoTexture();
+          if (dead) return;
           const mapPack = prepareEpilog(map.scene);
-          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight, kikoTexture ?? undefined);
           await paint("Epilog-Welt vorbereiten", 96);
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
@@ -1030,8 +993,10 @@ export function LastStop() {
           await paint("Neue Kiko-Figur und Bewegungen laden", 54);
           const character = await loadModel(loader, "/models/kiko-v5.glb", 56, 36);
           if (dead) return;
+          const kikoTexture = await loadKikoTexture();
+          if (dead) return;
           const mapPack = prepareKatzenelnbogen(map.scene);
-          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight);
+          installKikoCharacter(character.scene, character.animations, mapPack.characterHeight, kikoTexture ?? undefined);
           await paint("Welt wird vorbereitet", 96);
           engine = new Engine(canvas, mapPack, {
             characterId: "kiko",
@@ -1310,7 +1275,15 @@ export function LastStop() {
   return (
     <main className="relative flex h-svh w-full items-center justify-center overflow-hidden bg-black text-paper">
       <div className="game-stage relative overflow-hidden bg-asphalt">
-      {gate === "brand" ? <BrandBootSequence onComplete={() => setGate("intro")} /> : null}
+      {gate === "brand" ? (
+        <BrandBootSequence
+          onComplete={() => {
+            bootSoundRef.current?.pause();
+            bootSoundRef.current = null;
+            setGate("intro");
+          }}
+        />
+      ) : null}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 h-full w-full touch-none [image-rendering:pixelated]"
@@ -1338,7 +1311,7 @@ export function LastStop() {
         />
       ) : null}
 
-      <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" ? "hidden" : ""}`}>
+      <header className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 ${snap.phase === "title" || snap.phase === "brief" || snap.phase === "cine" || snap.phase === "dying" || snap.phase === "death" ? "hidden" : ""}`}>
         {loadedMap === "katzenelnbogen" || loadedMap === "epilog" ? (
           <Life life={snap.life} />
         ) : (
@@ -1778,25 +1751,40 @@ function End({ snap, onAgain, onStop }: { snap: Snapshot; onAgain: () => void; o
   const dead = snap.phase === "death";
   if (dead) {
     return (
-      <section className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black px-6 text-center">
-        <p className="font-display text-sm font-bold tracking-[0.4em] text-blood">GAME OVER</p>
-        <h2 className="mt-3 font-display text-4xl font-bold tracking-widest text-paper">Marius ist tot.</h2>
-        <p className="mt-4 max-w-md text-base text-[#d7cbb8]">Bei 0% ist Schluss. Die Straße hat ihn geholt.</p>
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={onAgain}
-            className="h-12 bg-amber px-6 font-display text-lg font-bold tracking-widest text-amber-ink"
-          >
-            Neu starten
-          </button>
-          <button
-            type="button"
-            onClick={onStop}
-            className="h-12 border border-line bg-counter px-6 font-display text-lg tracking-widest text-paper"
-          >
-            Menü
-          </button>
+      <section className="absolute inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#190204] px-6 text-center">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0"
+          style={{ background: "radial-gradient(ellipse at center, rgba(174, 0, 14, 0.82) 0%, rgba(73, 0, 8, 0.96) 58%, #080102 100%)" }}
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 opacity-30"
+          style={{ backgroundImage: "repeating-linear-gradient(0deg, transparent 0 3px, rgba(0,0,0,.42) 4px 5px)" }}
+        />
+        <div className="absolute inset-x-0 top-0 h-px bg-[#ff3948]/70 shadow-[0_0_24px_8px_rgba(210,0,20,.18)]" />
+        <div className="relative z-10 flex flex-col items-center">
+          <p className="font-display text-xs font-bold tracking-[0.55em] text-[#ff7a83]">SECRET TALES · SIGNAL VERLOREN</p>
+          <h2 className="mt-5 max-w-3xl font-display text-4xl font-black uppercase tracking-[0.12em] text-[#fff0f0] [text-shadow:0_3px_0_#6b0009,0_0_28px_rgba(255,0,28,.55)] sm:text-6xl">
+            Du bist gestorben
+          </h2>
+          <p className="mt-5 font-display text-xs tracking-[0.38em] text-[#ffb2b7]">DIE NACHT IST VORBEI</p>
+          <div className="mt-10 flex w-full max-w-sm flex-col gap-3">
+            <button
+              type="button"
+              onClick={onAgain}
+              className="h-14 border border-[#ff9098] bg-[#c00d20] px-7 font-display text-lg font-bold tracking-[0.28em] text-white shadow-[0_0_28px_rgba(205,0,25,.35)] transition-colors hover:bg-[#e21a30]"
+            >
+              NEU STARTEN
+            </button>
+            <button
+              type="button"
+              onClick={onStop}
+              className="h-12 border border-[#ef737d]/50 bg-black/25 px-7 font-display text-sm tracking-[0.28em] text-[#ffe0e2] transition-colors hover:bg-black/50"
+            >
+              ZUM MENÜ
+            </button>
+          </div>
         </div>
       </section>
     );

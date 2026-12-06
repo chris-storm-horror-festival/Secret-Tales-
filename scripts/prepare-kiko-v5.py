@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import struct
 import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
 from mathutils.kdtree import KDTree
 
@@ -133,23 +135,26 @@ def import_fbx(path: Path):
 
 
 def copy_and_retarget_action(action, label: str, source_armature, target_armature):
-    """Bake a Mixamo FBX action onto the final OBJ/Idle armature.
+    """Retarget Mixamo clips using the matching local bone basis.
 
-    Blender 4.5's imported FBX Action Slots can retain source-object bindings
-    even when F-curves are copied or an NLA strip is assigned a new slot.
-    Evaluate the source armature and key the resulting pose on the final rig.
-    keyframe_insert creates the correct Action Slot for the target armature.
+    All eight supplied FBX files use the exact same 33-bone rest pose as
+    Idle.fbx (verified below). Preserve the source bone-local transforms
+    directly; baking absolute armature-space matrices into each child caused
+    spurious multi-metre translation channels on shoulders, head and fingers.
     """
-    source_names = {normalized_bone_name(bone.name) for bone in source_armature.data.bones}
-    target_lookup = {
-        normalized_bone_name(bone.name): bone.name
-        for bone in target_armature.data.bones
+    source_lookup = {
+        normalized_bone_name(bone.name): bone
+        for bone in source_armature.pose.bones
     }
-    shared = source_names & set(target_lookup)
-    ratio = len(shared) / max(1, len(source_names))
+    target_lookup = {
+        normalized_bone_name(bone.name): bone
+        for bone in target_armature.pose.bones
+    }
+    shared = set(source_lookup) & set(target_lookup)
+    ratio = len(shared) / max(1, len(source_lookup))
     if ratio < 0.85:
         raise RuntimeError(
-            f"Skeleton mismatch for {label}: only {len(shared)}/{len(source_names)} "
+            f"Skeleton mismatch for {label}: only {len(shared)}/{len(source_lookup)} "
             "Mixamo bones match the base rig"
         )
 
@@ -166,14 +171,42 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     if source_slot is not None and hasattr(source_anim, "action_slot"):
         source_anim.action_slot = source_slot
 
+    # Compare rest matrices in world space before copying local channels.
+    max_rest_translation = 0.0
+    max_rest_rotation = 0.0
+    for normalized, source_bone in source_lookup.items():
+        target_bone = target_lookup.get(normalized)
+        if target_bone is None:
+            continue
+        source_rest = source_armature.matrix_world @ source_bone.bone.matrix_local
+        target_rest = target_armature.matrix_world @ target_bone.bone.matrix_local
+        rest_delta = source_rest.inverted_safe() @ target_rest
+        max_rest_translation = max(
+            max_rest_translation,
+            rest_delta.to_translation().length,
+        )
+        max_rest_rotation = max(
+            max_rest_rotation,
+            rest_delta.to_quaternion().angle,
+        )
+
+    log(
+        f"  local-basis retarget {label}: matched bones={len(shared)}, "
+        f"max rest translation delta={max_rest_translation:.5f} m, "
+        f"max rest rotation delta={math.degrees(max_rest_rotation):.2f} deg"
+    )
+    if max_rest_translation > 0.005 or max_rest_rotation > math.radians(2.0):
+        raise RuntimeError(
+            f"Animation {label} rest pose does not match the Kiko base rig; "
+            "refusing unsafe local-basis retarget"
+        )
+
     start = int(round(action.frame_range[0]))
     end = int(round(action.frame_range[1]))
     frames = list(range(start, end + 1))
     if len(frames) < 2:
         raise RuntimeError(f"Animation {label} has fewer than two sample frames")
 
-    # Capture the evaluated source pose before replacing anything on the base
-    # armature. This also handles Idle.fbx where source and target are the same ID.
     target_names = {
         normalized_bone_name(bone.name): bone.name
         for bone in target_armature.pose.bones
@@ -183,14 +216,14 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
     previous_signature = None
     scene = bpy.context.scene
     previous_frame = scene.frame_current
+
     for frame in frames:
         scene.frame_set(frame)
         bpy.context.view_layer.update()
         frame_pose = {}
         signature = []
-        for source_bone in source_armature.pose.bones:
-            normalized = normalized_bone_name(source_bone.name)
-            target_name = target_lookup.get(normalized)
+        for normalized, source_bone in source_lookup.items():
+            target_name = target_lookup[normalized].name if normalized in target_lookup else None
             if target_name is None or normalized not in target_names:
                 continue
             rotation_mode = source_bone.rotation_mode
@@ -211,10 +244,14 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
             signature.extend(values["location"])
             signature.extend(values["rotation"])
             signature.extend(values["scale"])
+
         if previous_signature is not None:
             source_pose_change = max(
                 source_pose_change,
-                max((abs(a - b) for a, b in zip(signature, previous_signature)), default=0.0),
+                max(
+                    (abs(a - b) for a, b in zip(signature, previous_signature)),
+                    default=0.0,
+                ),
             )
         previous_signature = signature
         pose_samples.append((frame, frame_pose))
@@ -227,15 +264,12 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
         )
 
     target_anim = target_armature.animation_data_create()
-    # Clearing the Action already clears its slot in Blender 4.5.
     target_anim.action = None
     if hasattr(target_anim, "use_nla"):
         target_anim.use_nla = False
 
     copied = bpy.data.actions.new(name=label)
     target_anim.action = copied
-    # Bind an explicit Object slot to the final armature before inserting keys.
-    # This avoids Blender 4.5 creating a detached "Legacy Slot" on first insert.
     target_slot = copied.slots.new(id_type="OBJECT", name=target_armature.name)
     target_anim.action_slot = target_slot
 
@@ -280,7 +314,7 @@ def copy_and_retarget_action(action, label: str, source_armature, target_armatur
         raise RuntimeError(f"Baked Action {label} contains no changing F-curves")
     copied.use_fake_user = True
     log(
-        f"  baked retarget {label}: skeleton overlap={ratio:.0%}, "
+        f"  baked local-basis retarget {label}: skeleton overlap={ratio:.0%}, "
         f"source dynamic curves={source_dynamic}, target dynamic curves={dynamic_curves}, "
         f"frames={len(frames)}, target slot={target_slot.identifier}"
     )
@@ -486,62 +520,15 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             if item.group < len(skinned_mesh.vertex_groups) and item.weight > 0.00001
         ])
 
-    # The source FBX skin mesh is stored at 0.01 object scale, while the
-    # Mixamo bones and the original Meshy OBJ are in metre-like rig space.
-    # Matching OBJ to the tiny FBX mesh bounds shrinks the visible body 100x.
-    # Use the actual rest-bone envelope in the skin object's local space.
-    bpy.context.view_layer.update()
-    armature_to_skin = skinned_mesh.matrix_world.inverted_safe() @ armature.matrix_world
-    rig_min = Vector((float("inf"),) * 3)
-    rig_max = Vector((float("-inf"),) * 3)
-    for bone in armature.data.bones:
-        for endpoint in (bone.head_local, bone.tail_local):
-            point = armature_to_skin @ endpoint
-            rig_min.x = min(rig_min.x, point.x)
-            rig_min.y = min(rig_min.y, point.y)
-            rig_min.z = min(rig_min.z, point.z)
-            rig_max.x = max(rig_max.x, point.x)
-            rig_max.y = max(rig_max.y, point.y)
-            rig_max.z = max(rig_max.z, point.z)
-
     new_data = obj_mesh.data.copy()
     new_data.name = "Kiko Original OBJ Geometry"
-    obj_min = Vector((float("inf"),) * 3)
-    obj_max = Vector((float("-inf"),) * 3)
-    for vertex in new_data.vertices:
-        obj_min.x = min(obj_min.x, vertex.co.x)
-        obj_min.y = min(obj_min.y, vertex.co.y)
-        obj_min.z = min(obj_min.z, vertex.co.z)
-        obj_max.x = max(obj_max.x, vertex.co.x)
-        obj_max.y = max(obj_max.y, vertex.co.y)
-        obj_max.z = max(obj_max.z, vertex.co.z)
 
-    rig_size = rig_max - rig_min
-    obj_size = obj_max - obj_min
-    if min(rig_size) <= 1e-8 or min(obj_size) <= 1e-8:
-        raise RuntimeError("Kiko OBJ or Mixamo rig has a zero-sized axis")
-    rig_center = (rig_min + rig_max) * 0.5
-    obj_center = (obj_min + obj_max) * 0.5
-    axis_scale = Vector((
-        rig_size.x / obj_size.x,
-        rig_size.y / obj_size.y,
-        rig_size.z / obj_size.z,
-    ))
-    log(
-        "Original OBJ aligned to Mixamo bone envelope (not tiny FBX mesh bounds): "
-        f"obj_size={[round(v, 5) for v in obj_size]}, "
-        f"rig_size={[round(v, 5) for v in rig_size]}, "
-        f"axis_scale={[round(v, 5) for v in axis_scale]}"
-    )
-    if min(axis_scale) < 0.25 or max(axis_scale) > 4.0:
-        raise RuntimeError(
-            "OBJ-to-rig scale is implausible; refusing to export an invisible Kiko: "
-            f"{[round(v, 5) for v in axis_scale]}"
-        )
-
-    # The OBJ and Idle.fbx were exported from the same Meshy retopology.
-    # Use the exact vertex-index correspondence when topology matches. This
-    # preserves skin weights without using the tiny 0.01-scale FBX vertices.
+    # The OBJ and the FBX skin can have different object transforms and
+    # coordinate bases even when their topology/index order is identical.
+    # A bounding-box fit to bone endpoints is not a valid skin registration:
+    # bone envelopes are smaller than the body surface and anisotropic fitting
+    # distorts the body. Register OBJ vertices directly against the FBX skin
+    # vertices in the exact mesh-local coordinate system used by its weights.
     topology_matches = (
         len(source_mesh.vertices) == len(new_data.vertices)
         and len(source_mesh.polygons) == len(new_data.polygons)
@@ -555,14 +542,69 @@ def install_original_obj_mesh(skinned_mesh, armature) -> None:
             "Original OBJ and Idle.fbx skin topology differ; refusing unsafe weight transfer"
         )
 
+    source_positions = np.asarray(
+        [tuple(vertex.co) for vertex in source_mesh.vertices],
+        dtype=np.float64,
+    )
+    obj_positions = np.asarray(
+        [tuple(vertex.co) for vertex in new_data.vertices],
+        dtype=np.float64,
+    )
+    design = np.column_stack((obj_positions, np.ones(len(obj_positions), dtype=np.float64)))
+
+    try:
+        coefficients, _residuals, rank, _singular = np.linalg.lstsq(
+            design,
+            source_positions,
+            rcond=None,
+        )
+        affine_positions = design @ coefficients
+        errors = np.linalg.norm(affine_positions - source_positions, axis=1)
+        source_diagonal = float(np.linalg.norm(np.ptp(source_positions, axis=0)))
+        rms_error = float(np.sqrt(np.mean(errors ** 2)))
+        max_error = float(np.max(errors))
+        linear = coefficients[:3, :]
+        linear_scales = np.linalg.svd(linear, compute_uv=False)
+        determinant = float(np.linalg.det(linear))
+        rms_ratio = rms_error / max(source_diagonal, 1e-8)
+        max_ratio = max_error / max(source_diagonal, 1e-8)
+
+        affine_is_safe = (
+            rank == 4
+            and determinant > 1e-8
+            and float(np.min(linear_scales)) >= 0.25
+            and float(np.max(linear_scales)) <= 4.0
+            and rms_ratio <= 0.035
+            and max_ratio <= 0.12
+        )
+    except np.linalg.LinAlgError as exc:
+        log(f"OBJ affine registration failed ({exc}); using the original FBX skin vertices")
+        affine_is_safe = False
+        rms_ratio = float("inf")
+        max_ratio = float("inf")
+        determinant = 0.0
+
+    if affine_is_safe:
+        for index, vertex in enumerate(new_data.vertices):
+            vertex.co = Vector(tuple(float(value) for value in affine_positions[index]))
+        registration_mode = "OBJ affine-registered to FBX skin coordinates"
+    else:
+        # Safe fallback: exact FBX skin positions keep the original Mixamo
+        # weights and inverse-bind matrices coherent. We still preserve the
+        # OBJ topology, UV layer and original Meshy texture/material below.
+        for index, vertex in enumerate(new_data.vertices):
+            vertex.co = source_mesh.vertices[index].co.copy()
+        registration_mode = "FBX skin positions retained; original OBJ UVs/texture"
+
+    log(
+        f"OBJ-to-FBX skin registration: mode={registration_mode}, "
+        f"vertices={len(new_data.vertices)}, "
+        f"rms_error={rms_ratio:.5%}, max_error={max_ratio:.5%}, "
+        f"affine_determinant={determinant:.6f}"
+    )
+
     weight_sources = list(range(len(new_data.vertices)))
     distances = [0.0] * len(new_data.vertices)
-    for vertex in new_data.vertices:
-        vertex.co = Vector((
-            rig_center.x + (vertex.co.x - obj_center.x) * axis_scale.x,
-            rig_center.y + (vertex.co.y - obj_center.y) * axis_scale.y,
-            rig_center.z + (vertex.co.z - obj_center.z) * axis_scale.z,
-        ))
 
     # Replace the FBX geometry, but keep the armature object, mesh object
     # transform, parent and existing Armature modifier.
@@ -679,6 +721,13 @@ def prepare_textures(base_objects) -> None:
         image.file_format = "JPEG"
         image.save(quality=88)
         image.pack()
+        # Also publish the albedo as a direct, non-hidden browser asset. The
+        # game explicitly loads this file and assigns it to the Kiko material;
+        # the GLB keeps its embedded copy as a safe fallback.
+        if index == 1:
+            browser_texture = MODEL_DIR / "kiko-v5-albedo.jpg"
+            browser_texture.write_bytes(Path(image.filepath_raw).read_bytes())
+            log(f"Published standalone Kiko albedo texture: {browser_texture}")
         log(
             f"texture {image.name}: {width}x{height} -> "
             f"{image.size[0]}x{image.size[1]} JPEG quality=88"
@@ -721,15 +770,37 @@ def read_glb_chunks(path: Path):
     return gltf, binary
 
 
-def compensate_glb_armature_scale_on_positions(path: Path):
-    """Undo the glTF exporter's duplicate application of the 0.01 FBX scale.
+def rotate_gltf_vector(vector, rotation, inverse=False):
+    """Rotate a vector by a glTF [x, y, z, w] quaternion."""
+    x, y, z, w = (float(value) for value in rotation)
+    length = math.sqrt(x * x + y * y + z * z + w * w)
+    if length <= 1e-8:
+        raise RuntimeError("Kiko Armature node has an invalid zero-length rotation")
+    x, y, z, w = x / length, y / length, z / length, w / length
+    if inverse:
+        x, y, z = -x, -y, -z
 
-    The skinned mesh POSITION accessor is emitted with the Armature object's
-    unit scale already baked into its vertices, while the same scale remains
-    on the Armature node that parents the skin. Undo that scale in POSITION
-    only, so the mesh and the 33-bone skeleton share the same local space.
-    UVs, normals, joints, weights, inverse bind matrices and embedded images
-    are left untouched.
+    vx, vy, vz = vector
+    tx = 2.0 * (y * vz - z * vy)
+    ty = 2.0 * (z * vx - x * vz)
+    tz = 2.0 * (x * vy - y * vx)
+    return (
+        vx + w * tx + y * tz - z * ty,
+        vy + w * ty + z * tx - x * tz,
+        vz + w * tz + x * ty - y * tx,
+    )
+
+
+def compensate_glb_armature_scale_on_positions(path: Path):
+    """Put the FBX mesh into the Armature's local Y-up skin basis.
+
+    The FBX Armature object is exported with a +90 degree X rotation and a
+    0.01 scale, while the Hips rest basis is counter-rotated by -90 degrees.
+    The skeleton is therefore Y-up in the game but the sibling mesh would be
+    left Z-up. Rotate POSITION/NORMAL into the Armature's local basis, then
+    undo the duplicated 0.01 POSITION scale. Inverse-bind matrices and all
+    joint weights remain unchanged; this is a mesh-basis conversion, not a
+    skeleton retarget.
     """
     data = path.read_bytes()
     if len(data) < 28:
@@ -755,12 +826,15 @@ def compensate_glb_armature_scale_on_positions(path: Path):
             parents[child_index] = parent_index
 
     scaled_accessors = set()
+    rotated_normal_accessors = set()
     reports = []
     for node_index, node in enumerate(gltf.get("nodes", [])):
         if "skin" not in node or "mesh" not in node:
             continue
         ancestor = parents.get(node_index)
         armature_scale = None
+        armature_rotation = [0.0, 0.0, 0.0, 1.0]
+        armature_name = "unknown"
         while ancestor is not None:
             parent_node = gltf["nodes"][ancestor]
             scale = parent_node.get("scale", [1.0, 1.0, 1.0])
@@ -770,6 +844,8 @@ def compensate_glb_armature_scale_on_positions(path: Path):
                 and max(abs(value) for value in scale) - min(abs(value) for value in scale) < 1e-5
             ):
                 armature_scale = abs(scale[0])
+                armature_rotation = parent_node.get("rotation", armature_rotation)
+                armature_name = parent_node.get("name", str(ancestor))
                 break
             ancestor = parents.get(ancestor)
 
@@ -779,29 +855,77 @@ def compensate_glb_armature_scale_on_positions(path: Path):
         if not 10.0 <= factor <= 1000.0:
             raise RuntimeError(f"Unexpected Kiko armature scale compensation factor: {factor:.4f}")
 
+        angle = 2.0 * math.acos(min(1.0, abs(float(armature_rotation[3]))))
         mesh = gltf["meshes"][node["mesh"]]
         for primitive in mesh.get("primitives", []):
-            accessor_index = primitive.get("attributes", {}).get("POSITION")
-            if accessor_index is None or accessor_index in scaled_accessors:
+            attributes = primitive.get("attributes", {})
+            accessor_index = attributes.get("POSITION")
+            if accessor_index is None:
                 continue
-            accessor = gltf["accessors"][accessor_index]
-            if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
-                raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe scale compensation")
-            view = gltf["bufferViews"][accessor["bufferView"]]
-            stride = view.get("byteStride", 12)
-            if stride < 12:
-                raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
-            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-            for vertex_index in range(accessor["count"]):
-                offset = start + vertex_index * stride
-                x, y, z = struct.unpack_from("<3f", binary, offset)
-                struct.pack_into("<3f", binary, offset, x * factor, y * factor, z * factor)
-            if "min" in accessor:
-                accessor["min"] = [value * factor for value in accessor["min"]]
-            if "max" in accessor:
-                accessor["max"] = [value * factor for value in accessor["max"]]
-            scaled_accessors.add(accessor_index)
-        reports.append((node.get("name", str(node_index)), armature_scale, factor))
+
+            if accessor_index not in scaled_accessors:
+                accessor = gltf["accessors"][accessor_index]
+                if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
+                    raise RuntimeError("Kiko POSITION accessor must be a FLOAT VEC3 for safe basis correction")
+                view = gltf["bufferViews"][accessor["bufferView"]]
+                stride = view.get("byteStride", 12)
+                if stride < 12:
+                    raise RuntimeError(f"Invalid Kiko POSITION byte stride: {stride}")
+                start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+                minimum = [float("inf")] * 3
+                maximum = [float("-inf")] * 3
+                world_y_min = float("inf")
+                world_y_max = float("-inf")
+                for vertex_index in range(accessor["count"]):
+                    offset = start + vertex_index * stride
+                    x, y, z = struct.unpack_from("<3f", binary, offset)
+                    transformed = rotate_gltf_vector(
+                        (x * factor, y * factor, z * factor),
+                        armature_rotation,
+                        inverse=True,
+                    )
+                    struct.pack_into("<3f", binary, offset, *transformed)
+                    for axis in range(3):
+                        minimum[axis] = min(minimum[axis], transformed[axis])
+                        maximum[axis] = max(maximum[axis], transformed[axis])
+                    # The Armature node applies its own rotation to the newly
+                    # converted vertices. Validate the final vertical span.
+                    world_position = rotate_gltf_vector(transformed, armature_rotation)
+                    world_y_min = min(world_y_min, world_position[1])
+                    world_y_max = max(world_y_max, world_position[1])
+                accessor["min"] = minimum
+                accessor["max"] = maximum
+                world_y_span = world_y_max - world_y_min
+                if world_y_span < 1.0:
+                    raise RuntimeError(
+                        f"Kiko mesh basis conversion did not restore its Y-up height "
+                        f"(world-Y span: {world_y_span:.3f} local units)"
+                    )
+                scaled_accessors.add(accessor_index)
+            else:
+                world_y_span = None
+
+            normal_index = attributes.get("NORMAL")
+            if normal_index is not None and normal_index not in rotated_normal_accessors:
+                normal_accessor = gltf["accessors"][normal_index]
+                if normal_accessor.get("componentType") != 5126 or normal_accessor.get("type") != "VEC3":
+                    raise RuntimeError("Kiko NORMAL accessor must be a FLOAT VEC3 for axis correction")
+                normal_view = gltf["bufferViews"][normal_accessor["bufferView"]]
+                normal_stride = normal_view.get("byteStride", 12)
+                if normal_stride < 12:
+                    raise RuntimeError(f"Invalid Kiko NORMAL byte stride: {normal_stride}")
+                normal_start = normal_view.get("byteOffset", 0) + normal_accessor.get("byteOffset", 0)
+                for vertex_index in range(normal_accessor["count"]):
+                    offset = normal_start + vertex_index * normal_stride
+                    normal = struct.unpack_from("<3f", binary, offset)
+                    transformed_normal = rotate_gltf_vector(normal, armature_rotation, inverse=True)
+                    length = math.sqrt(sum(value * value for value in transformed_normal))
+                    if length > 1e-8:
+                        transformed_normal = tuple(value / length for value in transformed_normal)
+                    struct.pack_into("<3f", binary, offset, *transformed_normal)
+                rotated_normal_accessors.add(normal_index)
+
+        reports.append((node.get("name", str(node_index)), armature_name, armature_scale, factor, math.degrees(angle), world_y_span))
 
     if not reports or not scaled_accessors:
         raise RuntimeError("Kiko GLB has no small scaled Armature parent to compensate")
@@ -818,12 +942,15 @@ def compensate_glb_armature_scale_on_positions(path: Path):
         + bin_bytes
     )
     path.write_bytes(output)
-    for name, scale, factor in reports:
+    for name, armature_name, scale, factor, angle, world_y_span in reports:
         log(
-            f"GLB skin-space correction {name}: Armature scale={scale:.5f}, "
-            f"POSITION compensation={factor:.2f}x, accessors={len(scaled_accessors)}"
+            f"GLB skin-space correction {name}: Armature={armature_name}, "
+            f"scale={scale:.5f}, POSITION scale compensation={factor:.2f}x, "
+            f"inverse Armature rotation={angle:.2f} deg, "
+            f"validated world-Y mesh span={world_y_span:.3f}, "
+            f"POSITION accessors={len(scaled_accessors)}, "
+            f"NORMAL accessors={len(rotated_normal_accessors)}"
         )
-
 
 def accessor_samples(gltf, binary, accessor_index):
     accessor = gltf["accessors"][accessor_index]
@@ -867,6 +994,24 @@ def validate_glb_animations(path: Path, gltf):
             if len(input_samples) < 2 or len(output_samples) < 2:
                 continue
             animated_samples += len(input_samples)
+            target_node_index = channel["target"].get("node")
+            target_node_name = (
+                gltf.get("nodes", [])[target_node_index].get("name", "")
+                if target_node_index is not None
+                else ""
+            )
+            if channel["target"].get("path") == "translation" and normalized_bone_name(target_node_name) != "hips":
+                translation_span = max(
+                    max(sample[component] for sample in output_samples)
+                    - min(sample[component] for sample in output_samples)
+                    for component in range(len(output_samples[0]))
+                )
+                if translation_span > 0.25:
+                    raise RuntimeError(
+                        f"GLB animation {animation.get('name', '<unnamed>')} has an "
+                        f"implausible {translation_span:.3f}m translation track on "
+                        f"{target_node_name}; refusing a deformed skeleton"
+                    )
             component_ranges = [
                 max(sample[component] for sample in output_samples)
                 - min(sample[component] for sample in output_samples)
